@@ -133,6 +133,7 @@ const FREE_RECOMMEND = ['.WWW.', 'TFCF.', '.WWW.'];
 // path: 날아가는 길의 요소(없으면 빈 하늘). x·y = 가운데 자리 m, w·h = 너비·높이 m
 //   wind 바람(ax 앞으로 +·뒤로 -, ay 위로 +) / cloud 폭신한 구름(r 크기) / tree 나무(x 자리, h 키, r 잎 크기)
 // baks: 터뜨리는 박(닿으면 펑 열림, 비행에는 영향 없음). x·y = 가운데 자리 m, pole: true면 장대에 매달림(강 위에는 세우지 않기)
+// night: true면 해 질 녘 배경, lanterns: 남강에 띄운 유등 자리(거리 m, 가까운 것부터). 비거가 지나간 유등이 켜짐
 // pathHint: 조립 화면에서 하모가 길을 알려 주는 한 문장
 // recommend: '아요 추천' 조립(오른쪽이 앞)
 const STAGES = [
@@ -189,6 +190,8 @@ const STAGES = [
     goal: { type: 'distance', value: 100 },
     parts: { cockpit: 1, frame: 4, wing: 10, weight: 2, rotor: 3, bellows: 3, wheel: 2, tail: 2 }, newParts: ['wheel', 'tail'],
     box: { x: 70, y: 31, r: 6 },
+    night: true,
+    lanterns: [20, 32, 44, 56, 68, 80, 92, 104, 116, 128],
     baks: [{ x: 38, y: 23 }, { x: 30, y: 44 }, { x: 86, y: 21, pole: true }],
     path: [{ type: 'cloud', x: 54, y: 44, r: 6 }, { type: 'wind', x: 92, y: 16, w: 18, h: 28, ax: 0, ay: 5 }, { type: 'tree', x: 116, h: 11, r: 4 }],
     pathHint: '구름은 폭신해서 느려지고, 위로 부는 바람은 비거를 띄워 줘!',
@@ -243,6 +246,24 @@ const BAK = {
   result: '터뜨린 박 {n}/{all}',     // 결과 화면
   read: '박을 {n}개 터뜨렸어!',      // 결과 화면에서 읽어 주는 말
   all: '박을 모두 터뜨렸어!',        // 여러 판에 걸쳐 다 터뜨렸을 때
+};
+
+// 남강 유등(놓는 자리는 STAGES의 lanterns). 바꾼 뒤에는 runLanternTest()로 확인
+const LANTERN = {
+  size: 74,         // 유등 그림 높이(화면 1080 기준)
+  below: 78,        // 강둑에서 아래로 떨어진 물 위 자리(화면 1080 기준)
+  glow: 0.85,       // 켜졌을 때 불빛 번짐의 진하기(0~1)
+  hint: '남강 유등은 비거가 지나가면 하나씩 켜져!', // 조립 화면에서 하모가 하는 말
+  story: '유등은 옛날부터 진주 사람들이 남강에 띄웠다고 전해져.',
+  result: '켠 유등 {n}/{all}',    // 결과 화면
+  read: '유등을 {n}개 켰어!',     // 결과 화면에서 읽어 주는 말
+  all: '남강 유등을 모두 켰어!',
+};
+// 해 질 녘 하늘빛(위에서 아래로). 사진 위에 곱해서 어둡게 하고, 사진 파일은 그대로 둔다
+const NIGHT = {
+  tint: ['#3c4685', '#6b5a97', '#b9789a', '#5a6096'],
+  line: '#fff3cf',  // 어두운 하늘에서도 보이는 선·글자 색
+  stars: 26,        // 하늘의 별 수
 };
 
 // 비행 계산 값(단위: m, 초). 바꾼 뒤에는 runAllCombos()로 꼭 확인

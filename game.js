@@ -120,7 +120,7 @@ function startFlight(info, angle, power, path, baks) {
     info, angle, power, path: path || [], treeHits: [], baks: baks || [], bakHits: [], windPush: 0, x: 0, y: F.launchHeight, vx: v * Math.cos(angle * DEG), vy: v * Math.sin(angle * DEG),
     theta: angle, omega: 0, t: 0, step: 0, gauge: info.gauge, tapsLeft: info.taps, spin: 0,
     tapsUsed: 0, blowTime: 0, blowing: false, tumbling: false, done: false, crashed: false, endedBy: '',
-    maxY: F.launchHeight, maxSpeed: v, wobble: 0, wobbleN: 0, minTheta: angle,
+    maxX: 0, maxY: F.launchHeight, maxSpeed: v, wobble: 0, wobbleN: 0, minTheta: angle,
   };
   st.samples = [{ t: 0, x: st.x, y: st.y, theta: st.theta, spin: 0, blow: false }];
   return st;
@@ -220,6 +220,7 @@ function stepFlight(st, blowing, dt) {
   st.baks.forEach((b, i) => { if (!st.bakHits.includes(i) && Math.hypot(st.x - b.x, st.y - b.y) <= BAK.size + BAK.reach) st.bakHits.push(i); });
   if (st.y > F.ceiling) { st.y = F.ceiling; st.vy = Math.min(st.vy, 0); }
   if (st.x < -12) { st.x = -12; st.vx = Math.max(0, st.vx); }
+  st.maxX = Math.max(st.maxX, st.x);
   st.maxY = Math.max(st.maxY, st.y);
   st.maxSpeed = Math.max(st.maxSpeed, v);
   st.minTheta = Math.min(st.minTheta, st.theta);
@@ -244,7 +245,7 @@ function flightSummary(st, allowed) {
     distance, crashed: st.crashed, endedBy: st.endedBy, maxHeight: Math.round(st.maxY),
     simSeconds: st.t, maxSpeed: st.maxSpeed, wobble, tapsUsed: st.tapsUsed, blowTime: st.blowTime,
     inRiver: st.x >= w.riverStart && st.x < w.riverEnd, angle: Math.round(st.angle), samples: st.samples,
-    style: st.info.style, treeHit: st.treeHits.length > 0, windPush: st.windPush, bakHits: st.bakHits.slice(),
+    style: st.info.style, treeHit: st.treeHits.length > 0, windPush: st.windPush, bakHits: st.bakHits.slice(), farthest: st.maxX,
   };
   s.grade = gradeOf(distance, st.crashed);
   s.feedback = craftFeedbackKey(st.info, s, allowed);
@@ -620,6 +621,44 @@ function runBakTest() {
   console.table(rows);
   if (problems.length) console.warn('문제 ' + problems.length + '건:\n' + problems.join('\n'));
   else console.log('박 검사 통과');
+  return { rows, problems };
+}
+
+// 지나간 자리까지 켜진 유등 수. far = 가장 멀리 간 거리(m)
+function lanternsLit(stage, far) { return (stage.lanterns || []).filter(x => x <= far).length; }
+
+// 유등 검사 — 브라우저 콘솔에서 runLanternTest() 실행
+// 유등 자리와 수, 멀리 갈수록 더 많이 켜지는지, 켜진 수가 날아간 거리와 맞는지 확인한다
+function runLanternTest() {
+  const rows = [], problems = [], w = CONFIG.world;
+  const list = STAGES.filter(s => (s.lanterns || []).length);
+  if (!list.length) problems.push('유등이 있는 스테이지가 없음');
+  for (const stage of list) {
+    const L = stage.lanterns, R = rulesFromStage(stage), tag = stage.id + '', flown = [];
+    L.forEach((x, i) => {
+      if (!Number.isFinite(x) || x < w.riverStart + 2 || x > CRAFT_FLIGHT.worldEnd) problems.push(`${tag}: 유등 ${i + 1}이 강 밖에 있음`);
+      if (i && x - L[i - 1] < 9) problems.push(`${tag}: 유등 ${i}과 ${i + 1}이 너무 가까움`);
+    });
+    for (const b of [stage.recommend, ...(TEST_STAGE_SOLUTIONS[stage.id] || []), ...Object.values(TEST_CRAFTS)]) for (const angle of [15, 25, 45]) {
+      const g = fitGrid(gridFromRows(b), R);
+      if (!analyzeCraft(g).valid) continue;
+      const r = simulateCraft(g, { angle, path: stage.path, baks: stage.baks }), lit = lanternsLit(stage, r.farthest);
+      // 궤적에서 따로 센 수와 비교
+      const seen = L.filter(x => r.samples.some(q => q.x >= x)).length;
+      if (lit !== seen) problems.push(`${tag} ${b.join('/')} ${angle}°: 켜진 유등 ${lit}개가 궤적(${seen}개)과 다름`);
+      flown.push({ far: r.farthest, distance: r.distance, lit });
+    }
+    flown.sort((a, b) => a.far - b.far);
+    flown.forEach((f, i) => { if (i && f.lit < flown[i - 1].lit) problems.push(`${tag}: 더 멀리 갔는데 유등이 덜 켜짐`); });
+    const max = flown[flown.length - 1], rec = simulateCraft(fitGrid(gridFromRows(stage.recommend), R), { path: stage.path });
+    if (max.lit < L.length) problems.push(`${tag}: 유등을 모두 켜는 방법을 못 찾음(최대 ${max.lit}개)`);
+    if (lanternsLit(stage, 0) !== 0) problems.push(`${tag}: 날기 전에 이미 켜져 있음`);
+    rows.push({ 스테이지: tag, 유등: L.length, '추천 거리': rec.distance, '추천으로 켠 수': lanternsLit(stage, rec.farthest), '가장 멀리': max.distance, '그때 켠 수': max.lit, '날린 횟수': flown.length });
+  }
+  for (const t of [LANTERN.story]) if (!t.includes('전해져')) problems.push('유등 유래는 "~라고 전해져"로 써야 함');
+  console.table(rows);
+  if (problems.length) console.warn('문제 ' + problems.length + '건:\n' + problems.join('\n'));
+  else console.log('유등 검사 통과');
   return { rows, problems };
 }
 
@@ -1346,6 +1385,7 @@ const sfx = {
     else if (name === 'empty') T(240, 0.18, 'triangle', 0.15, 0, 160);
     else if (name === 'break') [520, 390, 620, 460].forEach((f, i) => T(f, 0.07, 'triangle', 0.22, i * 0.07)); // 나무토막이 달그락
     else if (name === 'bak') { T(180, 0.09, 'triangle', 0.3, 0, 420); [784, 988, 1175, 1568].forEach((f, i) => T(f, 0.13, 'triangle', 0.18, 0.07 + i * 0.07)); } // 퐁 열리고 딩동댕
+    else if (name === 'lantern') { T(988, 0.16, 'sine', 0.13); T(1319, 0.22, 'sine', 0.11, 0.07); }
     else if (name === 'laugh') [660, 780, 720, 880].forEach((f, i) => T(f, 0.11, 'triangle', 0.18, i * 0.13, f * 1.25));
     else if (name === 'tick') T(1100, 0.04, 'square', 0.07);
     else if (name === 'drum') { T(130, 0.22, 'sine', 0.4, 0, 70); T(90, 0.12, 'triangle', 0.25); }
@@ -1895,7 +1935,8 @@ function renderPhotoBg(c, key) {
 }
 
 // challenge: 도전 모드 비행 배경이면 목표 거리(왼쪽이 진주성, 오른쪽이 성 밖)
-function renderLandscape(c, withRuler, challenge) {
+// night: 해 질 녘. 모래밭을 좁은 강둑으로 줄여 남강이 앞쪽으로 이어진다
+function renderLandscape(c, withRuler, challenge, night) {
   const w = CONFIG.world, f = CRAFT_FLIGHT;
   const bottom = withRuler ? RULER_Y : H;
   // 비행 화면: 사진은 배경으로만 쓰고 언덕·모래밭·눈금은 그 위에 그린다
@@ -1942,12 +1983,13 @@ function renderLandscape(c, withRuler, challenge) {
   c.save();
   if (photo) c.globalAlpha = FLIGHT_SAND_ALPHA;
   c.fillStyle = C.sand;
-  c.beginPath(); c.moveTo(px(w.riverEnd) - 26, bottom);
+  if (night) { c.beginPath(); c.moveTo(px(w.riverEnd) - 20, GROUND_Y + 30); c.quadraticCurveTo(px(w.riverEnd) - 10, GROUND_Y, px(w.riverEnd) + 16, GROUND_Y - 4); c.lineTo(W, GROUND_Y - 4); c.lineTo(W, GROUND_Y + 30); c.closePath(); c.fill(); }
+  else { c.beginPath(); c.moveTo(px(w.riverEnd) - 26, bottom);
   c.quadraticCurveTo(px(w.riverEnd) - 18, GROUND_Y + 8, px(w.riverEnd) + 16, GROUND_Y - 4);
-  c.lineTo(W, GROUND_Y - 4); c.lineTo(W, bottom); c.closePath(); c.fill();
+  c.lineTo(W, GROUND_Y - 4); c.lineTo(W, bottom); c.closePath(); c.fill(); }
   c.restore();
   c.fillStyle = C.sandDark;
-  for (let x = px(w.riverEnd) + 60; x < W; x += 170) { circle(c, x, GROUND_Y + 50, 7); c.fill(); circle(c, x + 80, GROUND_Y + 92, 5); c.fill(); }
+  if (!night) for (let x = px(w.riverEnd) + 60; x < W; x += 170) { circle(c, x, GROUND_Y + 50, 7); c.fill(); circle(c, x + 80, GROUND_Y + 92, 5); c.fill(); }
 
   // 망진산
   const topY = py(f.launchHeight - f.groundClearance);
@@ -1962,6 +2004,7 @@ function renderLandscape(c, withRuler, challenge) {
   c.quadraticCurveTo(px(-14), topY - 6, px(1), topY);
   c.bezierCurveTo(px(7), topY + 80, foot - 70, GROUND_Y - 100, foot - 6, bottom); c.closePath(); c.fill();
   c.restore();
+  if (night) renderNight(c);
   // 발사대
   c.fillStyle = C.wood; c.strokeStyle = C.ink; c.lineWidth = 4;
   c.beginPath(); c.moveTo(px(-13), topY + 2); c.lineTo(px(2), topY - 10); c.lineTo(px(2), topY + 4); c.lineTo(px(-13), topY + 16); c.closePath(); c.fill(); c.stroke();
@@ -1975,7 +2018,8 @@ function renderLandscape(c, withRuler, challenge) {
     // 사진에서는 진주성 이름을 촉석루 지붕 위에 쓴다
     if (!challenge) { c.fillStyle = C.ink; label(c, TEXT.castle, gx - 78, photo ? GROUND_Y - 340 : GROUND_Y - 30); }
     c.fillStyle = '#1f5f5a'; // 강 이름은 추락 장면과 겹치지 않게 모래밭 쪽에
-    label(c, '← ' + TEXT.river, px(w.riverEnd) + 24, GROUND_Y + 66);
+    if (night) label(c, TEXT.river, px(w.riverStart) - 160, GROUND_Y + 74); // 유등을 가리지 않게 언덕 아래에
+    else label(c, '← ' + TEXT.river, px(w.riverEnd) + 24, GROUND_Y + 66);
     if (challenge) renderGoal(c, topY, photo, challenge);
     renderRuler(c);
   }
@@ -2181,6 +2225,55 @@ function bakRow(className, count, got) {
   }
   return pic;
 }
+// ----- 남강 유등: 꺼진 그림·켜진 그림·불빛을 미리 그려 두고 복사만 한다 -----
+const lanternCache = {};
+function lanternImage(kind, lit) {
+  const id = kind + (lit ? 'on' : 'off');
+  if (lanternCache[id]) return lanternCache[id];
+  const s = LANTERN.size, p = lanternCache[id] = document.createElement('canvas');
+  p.width = p.height = Math.ceil(s * (lit ? 3 : 1.8));
+  const c = p.getContext('2d');
+  c.translate(p.width / 2, p.height / 2);
+  if (lit) {
+    const g = c.createRadialGradient(0, 0, s * 0.15, 0, 0, s * 1.5);
+    g.addColorStop(0, `rgba(255,214,120,${LANTERN.glow})`); g.addColorStop(0.45, `rgba(255,178,90,${LANTERN.glow * 0.42})`); g.addColorStop(1, 'rgba(255,160,80,0)');
+    c.fillStyle = g; c.fillRect(-s * 1.5, -s * 1.5, s * 3, s * 3);
+  }
+  const paint = (fill, lw) => { c.fillStyle = fill; c.fill(); c.strokeStyle = C.ink; c.lineWidth = lw || 4; c.lineJoin = 'round'; c.stroke(); };
+  if (kind === 0) {
+    // 연꽃 등: 뒤 꽃잎 → 앞 꽃잎
+    const petal = (a, len, wide, fill) => { c.save(); c.translate(0, s * 0.34); c.rotate(a); c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(-wide, -len * 0.55, 0, -len); c.quadraticCurveTo(wide, -len * 0.55, 0, 0); paint(fill); c.restore(); };
+    for (const a of [-1.15, 1.15, -0.62, 0.62]) petal(a, s * 0.72, s * 0.32, lit ? '#ff9dbb' : '#8d7f9c');
+    petal(-0.3, s * 0.74, s * 0.32, lit ? '#ffc0d0' : '#9c8eaa'); petal(0.3, s * 0.74, s * 0.32, lit ? '#ffc0d0' : '#9c8eaa');
+    petal(0, s * 0.62, s * 0.34, lit ? '#fff0b8' : '#aca0b8');
+  } else {
+    // 네모 초롱: 지붕, 한지 두 칸, 받침
+    roundBox(c, -s * 0.33, -s * 0.28, s * 0.66, s * 0.56, 6); paint(lit ? '#ffe28a' : '#8f8a9e');
+    c.fillStyle = lit ? (kind === 1 ? '#ff8f6b' : '#6fc3e8') : '#777389'; c.fillRect(-s * 0.33 + 2, s * 0.06, s * 0.66 - 4, s * 0.2);
+    c.beginPath(); c.moveTo(0, -s * 0.28); c.lineTo(0, s * 0.28); c.strokeStyle = C.ink; c.lineWidth = 3; c.stroke();
+    c.beginPath(); c.moveTo(-s * 0.46, -s * 0.26); c.quadraticCurveTo(-s * 0.2, -s * 0.34, -s * 0.12, -s * 0.5); c.lineTo(s * 0.12, -s * 0.5); c.quadraticCurveTo(s * 0.2, -s * 0.34, s * 0.46, -s * 0.26); c.closePath(); paint(lit ? '#d9534a' : '#6d5f78');
+  }
+  // 물에 뜨는 받침
+  roundBox(c, -s * 0.48, s * 0.28, s * 0.96, s * 0.16, s * 0.07); paint(lit ? '#b98552' : '#6f6070');
+  return p;
+}
+function lanternRow(className, count, lit) {
+  const pic = el('canvas', className), c = pic.getContext('2d');
+  pic.width = count * 80; pic.height = 88; pic.style.aspectRatio = pic.width + ' / 88';
+  for (let i = 0; i < count; i++) { const m = lanternImage(i % 3, i < lit), k = 78 / LANTERN.size / 1.05; c.drawImage(m, 40 + i * 80 - m.width * k / 2, 44 - m.height * k / 2, m.width * k, m.height * k); }
+  return pic;
+}
+// 해 질 녘 배경: 낮 배경 위에 어두운 하늘빛을 곱하고 별과 달을 찍는다(배경 캔버스에 한 번만)
+function renderNight(c) {
+  const g = c.createLinearGradient(0, 0, 0, RULER_Y), T = NIGHT.tint;
+  g.addColorStop(0, T[0]); g.addColorStop(0.45, T[1]); g.addColorStop(0.8, T[2]); g.addColorStop(1, T[3]);
+  c.save();
+  c.globalCompositeOperation = 'multiply'; c.fillStyle = g; c.fillRect(0, 0, W, RULER_Y);
+  c.restore();
+  c.fillStyle = '#fff6d6';
+  for (let i = 0; i < NIGHT.stars; i++) { circle(c, 360 + (i * 397) % 1160, 24 + (i * 151) % 330, 2 + i % 3); c.fill(); }
+  c.fillStyle = '#ffeeb0'; circle(c, 1340, 250, 50); c.fill();
+}
 // 다섯 꼭짓점 별
 function star5(c, x, y, r, fill) {
   c.beginPath();
@@ -2364,7 +2457,7 @@ function setBg(kind) {
   if (kind === 'title' || kind === 'story') renderPhotoBg(bgCtx, kind);
   else if (kind === 'flight') renderLandscape(bgCtx, true);
   else if (kind.startsWith('flightC')) renderLandscape(bgCtx, true, Number(kind.slice(7)));
-  else if (kind.startsWith('stage')) { renderLandscape(bgCtx, true); renderStageGoal(bgCtx, STAGES[Number(kind.slice(5)) - 1]); }
+  else if (kind.startsWith('stage')) { const s = STAGES[Number(kind.slice(5)) - 1]; renderLandscape(bgCtx, true, 0, s.night); renderStageGoal(bgCtx, s); }
   else if (kind === 'castle') renderCastleMap(bgCtx);
   else if (kind === 'build') {
     bgCtx.fillStyle = C.sky; bgCtx.fillRect(0, 0, W, H);
@@ -2654,7 +2747,9 @@ function startStage(id) {
   game.talk = [{ text: stage.intro }];
   if (!game.storyTold) { game.storyTold = true; game.talk.unshift({ text: STORY.short }); }
   if (stage.pathHint) game.talk.push({ text: stage.pathHint });
+  if (stage.lanterns) game.talk.push({ text: LANTERN.hint });
   for (const k of stage.newParts) if (!game.tutSeen.has('part:' + k)) game.talk.push({ text: PARTS[k].intro, part: k });
+  if (stage.lanterns) game.talk.push({ text: LANTERN.story });
   if (stage.baks && !game.tutSeen.has('bak')) { game.tutSeen.add('bak'); game.talk.push({ text: BAK.hint }); }
   go('build');
 }
@@ -3054,6 +3149,9 @@ screens.flight = {
     this.touched = new Map(); // 닿은 요소 → 닿은 때
     this.baks = (this.stage && this.stage.baks) || [];
     this.bakAt = new Map(); // 터진 박 번호 → 터진 때
+    this.lanterns = (this.stage && this.stage.lanterns) || [];
+    this.litAt = []; // 켜진 유등 순서대로 켜진 때
+    this.lineColor = this.stage && this.stage.night ? NIGHT.line : C.ink;
     this.boxOpen = false; this.boxAt = 0; this.prevPos = null;
     this.aim = { angle: K.startAngle, power: K.startPower, active: false, dragging: false, pull: 0, previewKey: '', preview: [], pointerId: null };
     this.aimStart = performance.now();
@@ -3182,7 +3280,7 @@ screens.flight = {
     ctx.font = '800 34px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const deg of K.angleMarks) {
       const r = deg * DEG;
-      ctx.lineWidth = 5; ctx.strokeStyle = C.ink;
+      ctx.lineWidth = 5; ctx.strokeStyle = this.lineColor;
       ctx.beginPath(); ctx.moveTo(ox + Math.cos(r) * 130, oy - Math.sin(r) * 130); ctx.lineTo(ox + Math.cos(r) * 190, oy - Math.sin(r) * 190); ctx.stroke();
       haloText(ctx, deg + '°', ox + Math.cos(r) * 232, oy - Math.sin(r) * 232);
     }
@@ -3199,7 +3297,7 @@ screens.flight = {
         a.preview = st.samples.slice(0, Math.ceil(st.samples.length * K.previewShare));
         a.previewKey = key;
       }
-      ctx.strokeStyle = C.ink; ctx.lineWidth = 5; ctx.setLineDash([12, 16]); ctx.lineCap = 'round';
+      ctx.strokeStyle = this.lineColor; ctx.lineWidth = 5; ctx.setLineDash([12, 16]); ctx.lineCap = 'round';
       ctx.beginPath();
       a.preview.forEach((q, i) => { if (i === 0) ctx.moveTo(px(q.x), py(q.y)); else ctx.lineTo(px(q.x), py(q.y)); });
       ctx.stroke();
@@ -3287,6 +3385,21 @@ screens.flight = {
       this.pops.push({ x: px(st.x) + 40, y: py(st.y) - 110, at: now, text: FLIGHT_TEXT[o.type] });
     }
   },
+  // 지나간 유등을 켠다. 켜지는 순간 살짝 커졌다 돌아온다
+  drawLanterns(now) {
+    if (!this.lanterns.length) return;
+    const lit = this.st ? lanternsLit(this.stage, this.st.maxX) : 0;
+    if (lit > this.litAt.length) sfx.play('lantern');
+    while (this.litAt.length < lit) this.litAt.push(now);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, W, RULER_Y - 2); ctx.clip(); // 불빛이 눈금자로 번지지 않게
+    this.lanterns.forEach((x, i) => {
+      const on = i < lit, m = lanternImage(i % 3, on), age = on ? now - this.litAt[i] : Infinity;
+      const k = age < 400 ? 1 + Math.sin(age / 400 * Math.PI) * 0.3 : 1, bob = Math.sin(now / 600 + i * 1.7) * 3;
+      ctx.drawImage(m, px(x) - m.width * k / 2, GROUND_Y + LANTERN.below + bob - m.height * k / 2, m.width * k, m.height * k);
+    });
+    ctx.restore();
+  },
   // 박이 터진 순간: 소리·글자·읽어주기. 결과 화면을 안 봐도 터뜨린 것은 남는다
   touchBaks(now) {
     for (const i of this.st.bakHits) {
@@ -3353,7 +3466,7 @@ screens.flight = {
   },
   drawTrail() {
     const s = this.st.samples;
-    ctx.strokeStyle = C.ink; ctx.lineWidth = 5; ctx.setLineDash([16, 16]); ctx.lineCap = 'round';
+    ctx.strokeStyle = this.lineColor; ctx.lineWidth = 5; ctx.setLineDash([16, 16]); ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(px(s[0].x), py(s[0].y));
     for (let j = 1; j < s.length; j += 2) ctx.lineTo(px(s[j].x), py(s[j].y));
     ctx.lineTo(px(this.st.x), py(this.st.y));
@@ -3462,16 +3575,18 @@ screens.flight = {
   draw(now) {
     if (game.tut && this.pauseAt) now = this.pauseAt;
     drawBg();
-    if (this.phase === 'aim') { this.drawPath(now, false); this.drawPath(now, true); this.drawBaks(now); this.drawBox(now); this.drawAim(now); this.drawReadout(0); return; }
+    if (this.phase === 'aim') { this.drawLanterns(now); this.drawPath(now, false); this.drawPath(now, true); this.drawBaks(now); this.drawBox(now); this.drawAim(now); this.drawReadout(0); return; }
     this.advance(now);
     const st = this.st;
     if (now < this.flyFrom) {
       ctx.fillStyle = C.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.font = '900 110px system-ui, sans-serif';
-      ctx.fillText(TEXT.go, 960, 280);
+      if (this.lineColor === C.ink) ctx.fillText(TEXT.go, 960, 280);
+      else haloText(ctx, TEXT.go, 960, 280);
     }
     this.touchPath(now);
     this.touchBaks(now);
+    if (!(this.result && this.result.inRiver)) this.drawLanterns(now); // 물에 내려앉으면 물결 위에 다시 그림
     this.drawPath(now, false);
     this.drawTrail();
     this.drawBaks(now);
@@ -3505,6 +3620,7 @@ screens.flight = {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(bg, 0, top * k, W * k, (RULER_Y - top) * k, 0, top * k, W * k, (RULER_Y - top) * k);
       resetTransform(ctx);
+      this.drawLanterns(performance.now());
       if (age < 700) {
         const a = age / 700;
         ctx.fillStyle = C.cloud;
@@ -3627,13 +3743,20 @@ screens.result = {
     panel.append(row);
     // 별과 따로: 이번 판에 터뜨린 박
     const baks = st.baks || [], hits = new Set(fl.bakHits || []), more = [];
+    const lamps = (st.lanterns || []).length, lit = lanternsLit(st, fl.farthest);
     if (baks.length) {
-      const extra = el('div', 'extra-row'), cell = el('div', 'extra-cell');
+      const extra = el('div', 'extra-row' + (lamps ? ' two' : '')), cell = el('div', 'extra-cell');
       cell.append(bakRow('extra-pic', baks.length, hits), el('span', '', BAK.result.replace('{n}', hits.size).replace('{all}', baks.length)));
       extra.append(cell);
+      if (lamps) {
+        const lampCell = el('div', 'extra-cell');
+        lampCell.append(lanternRow('extra-pic', lamps, lit), el('span', '', LANTERN.result.replace('{n}', lit).replace('{all}', lamps)));
+        extra.append(lampCell);
+      }
       panel.append(extra);
       if (hits.size) more.push(BAK.read.replace('{n}', hits.size));
     }
+    if (lit) more.push(LANTERN.read.replace('{n}', lit));
     const allBaks = hits.size > 0 && (game.bakGot[st.id] || hits).size === baks.length;
     ui.append(panel);
 
@@ -3642,7 +3765,8 @@ screens.result = {
     if (saved.merged.every(Boolean) && saved.fresh.some(Boolean)) bubble.append(el('p', 'cheer', T.allStars));
     else if (opened) bubble.append(el('p', 'cheer', T.opened));
     else if (saved.fresh.some(Boolean)) bubble.append(el('p', 'cheer', T.newStar));
-    else if (allBaks) { bubble.append(el('p', 'cheer', BAK.all)); more.length = 0; }
+    else if (allBaks) { bubble.append(el('p', 'cheer', BAK.all)); more.shift(); }
+    else if (lamps && lit === lamps) { bubble.append(el('p', 'cheer', LANTERN.all)); more.pop(); }
     if (more.length) bubble.dataset.more = more.join(' ');
     ui.append(bubble);
     this.addControlLine(fl);

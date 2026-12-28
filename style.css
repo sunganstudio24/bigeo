@@ -718,6 +718,8 @@ html, body {
 .extra-row { display: flex; justify-content: space-around; gap: 0.6rem; margin-top: 0.4rem; padding-top: 0.3rem; border-top: 0.1rem dashed #cbc2a8; }
 .extra-cell { display: flex; align-items: center; gap: 0.4rem; font-size: 1.2rem; font-weight: 800; line-height: 1.2; white-space: nowrap; }
 .extra-pic { height: 2.2rem; }
+.extra-row.two .extra-cell { flex-direction: column; justify-content: flex-end; gap: 0.1rem; }
+.extra-row.two .extra-pic { height: 1.7rem; }
 .sp-star { color: #d9d3c4; -webkit-text-stroke: 0.06rem var(--ink); }
 .sp-star.on { color: #f0b400; }
 .btn.story-again { right: 0.75rem; top: 0.35rem; width: 10.5rem; min-height: 2.8rem; font-size: 1.25rem; padding: 0.1rem 0.4rem; }
