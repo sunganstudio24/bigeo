@@ -2118,6 +2118,8 @@ function switchMode(mode) {
 
 // 새 손님을 위해 판 기록과 선택을 비운다
 function newSession() {
+  game.storyTold = false; // 기기에 저장하지 않아서 다음 아이도 이야기를 듣는다
+  game.talk = null;
   game.history = [];
   game.grid = null; game.buildRules = null; game.stageDef = null; game.autoLaunch = false;
   game.isRetry = false;
@@ -2192,7 +2194,7 @@ screens.title = {
     ui.append(twoLineButton('primary start-btn start-easy', TEXT.startEasy, TEXT.startEasySub, () => {
       game.goodbye = false;
       game.mode = 'easy';
-      go('story');
+      go('stagePick'); // 이야기는 조립 화면에서 하모가 짧게 들려준다
     }, 'plane'));
     ui.append(twoLineButton('start-btn start-hard', TEXT.startChallenge, TEXT.startChallengeSub, startChallenge, 'star'));
     const n = loadRecords().length;
@@ -2318,7 +2320,11 @@ function startStage(id) {
   game.isRetry = false;
   game.history = [];
   game.autoLaunch = !settings.easyControl; // 타이틀에서 '자동 발사'를 고르면 당기지 않아도 날아감
-  go('stageIntro');
+  // 하모가 조립 화면에서 차례로 말한다(처음 온 아이에게만 짧은 이야기)
+  game.talk = [{ text: stage.intro }];
+  if (!game.storyTold) { game.storyTold = true; game.talk.unshift({ text: STORY.short }); }
+  for (const k of stage.newParts) if (!game.tutSeen.has('part:' + k)) game.talk.push({ text: PARTS[k].intro, part: k });
+  go('build');
 }
 function stageGoalText(stage) {
   const T = STAGE_MODE_TEXT;
@@ -2331,6 +2337,7 @@ screens.stagePick = {
     setBg('paper');
     const T = STAGE_MODE_TEXT, all = loadStars();
     ui.append(el('h2', 'abs stages-title', T.pickTitle));
+    ui.append(button('story-again', STORY.again, () => { game.storyTold = true; go('story'); }, 'book'));
     const row = el('div', 'stage-row sp-row');
     for (const st of STAGES) {
       const open = stageUnlocked(st.id);
@@ -2358,34 +2365,6 @@ screens.stagePick = {
     ui.append(row);
   },
   draw() { drawBg(); },
-};
-
-// ----- stageIntro: 스테이지 소개와 새 부품 소개(한 문장씩, 그림과 함께) -----
-screens.stageIntro = {
-  enter() {
-    const st = game.stageDef;
-    this.lines = [{ hamo: 'build', text: st.intro }];
-    for (const k of st.newParts) {
-      if (game.tutSeen.has('part:' + k)) continue;
-      game.tutSeen.add('part:' + k);
-      this.lines.push({ hamo: 'storyShape', text: PARTS[k].intro, part: k });
-    }
-    storyDialog(this, this.lines, STAGE_MODE_TEXT.start, () => go('build'));
-    ui.append(el('div', 'sheet abs intro-goal', `${st.id}. ${st.title}`));
-  },
-  draw(now) {
-    drawBg();
-    drawStoryHamo(this.lines, this.line);
-    const line = this.lines[this.line];
-    // 부품 소개는 큰 부품 그림, 첫 줄은 추천 조립 모습
-    ctx.save();
-    ctx.fillStyle = 'rgba(255,249,236,0.85)';
-    roundBox(ctx, 1240, 130, 620, 350, 40); fillStroke(ctx, 'rgba(255,249,236,0.9)', 5);
-    if (line.part) { ctx.translate(1550, 305); drawPart(ctx, line.part, 260, { spin: now / 200, wave: now / 160, blow: true, blowT: now / 250 }); }
-    else drawCraft(ctx, gridFromRows(game.stageDef.recommend), 1550, 305, 80, 0, { wave: now / 160 });
-    ctx.restore();
-  },
-  animated: true,
 };
 
 // ----- records: 비거 기록 도감 -----
@@ -2466,6 +2445,8 @@ screens.build = {
     this.drag = null;
     this.flashText = '';
     clearTimeout(this.flashTimer);
+    this.talk = game.talk || [];
+    game.talk = null;
 
     const gridEl = this.gridEl = el('div', 'craft-grid');
     Object.assign(gridEl.style, { left: rem(GRID_X), top: rem(GRID_Y), width: rem(CELL * GRID.cols), height: rem(CELL * GRID.rows) });
@@ -2516,7 +2497,11 @@ screens.build = {
     }
     ui.append(tray);
     this.bubble = el('div', 'bubble cb-bubble');
+    this.bubbleText = el('span', '');
+    this.bubble.append(this.bubbleText, icon('next'));
+    this.bubble.addEventListener('click', () => { if (this.talk.length && !this.flashText) { sfx.play('tap'); this.nextTalk(); } });
     ui.append(this.bubble);
+    this.startTalk();
 
     gridEl.addEventListener('pointerdown', e => this.down(e, e.target.closest('.cell')));
     tray.addEventListener('pointerdown', e => this.down(e, e.target.closest('.tray-item')));
@@ -2529,6 +2514,17 @@ screens.build = {
     clearTimeout(this.flashTimer);
     this.flashTimer = setTimeout(() => { this.flashText = ''; if (game.screen === 'build') this.refresh(); }, 2200);
   },
+
+  // ----- 하모가 차례로 하는 말: 조립을 막지 않고, 시간이 지나거나 누르면 다음 말 -----
+  startTalk() {
+    clearTimeout(this.talkTimer);
+    const line = this.talk[0];
+    if (!line) return;
+    if (line.part) game.tutSeen.add('part:' + line.part);
+    const list = this.talk;
+    this.talkTimer = setTimeout(() => { if (game.screen === 'build' && this.talk === list) this.nextTalk(); }, (BUILD_TALK.baseSeconds + line.text.length * BUILD_TALK.perLetter) * 1000);
+  },
+  nextTalk() { this.talk.shift(); this.startTalk(); this.refresh(); },
 
   // ----- 끌어다 놓기 / 탭→탭 -----
   down(e, target) {
@@ -2677,8 +2673,13 @@ screens.build = {
     const tilt = info.up > 0 && info.cockpits ? clamp(info.offset * 7, -9, 9) : 0;
     this.gridEl.style.transform = `rotate(${tilt}deg)`;
     this.flyBtn.classList.toggle('off', !info.valid);
-    const text = this.flashText || BUILD_TEXT[buildHintKey(info)];
-    if (this.bubble.textContent !== text) this.bubble.textContent = text;
+    const line = this.flashText ? null : this.talk[0];
+    const text = this.flashText || (line ? line.text : BUILD_TEXT[buildHintKey(info)]);
+    if (this.bubbleText.textContent !== text) this.bubbleText.textContent = text;
+    this.bubble.classList.toggle('talk', !!line);
+    this.bubble.classList.toggle('long', text.length > 26);
+    // 지금 소개하는 부품을 상자에서 들썩이게 해서 글자 없이도 알 수 있게
+    for (const item of this.tray.children) item.classList.toggle('talking', !!line && line.part === item.dataset.key);
     game.dirty = true;
   },
   draw() {
