@@ -120,7 +120,7 @@ const STAGES = [
     parts: { cockpit: 1, frame: 2, wing: 4 }, newParts: ['wing', 'frame'],
     box: { x: 30, y: 40, r: 6 },
     stars: [{ type: 'goal' }, { type: 'maxParts', value: 2 }, { type: 'box' }],
-    recommend: ['..W..', '.FC..', '..W..'],
+    recommend: ['..W..', '..C..', '..W..'], // 첫 판은 날개 2장이면 충분(1장으로도 성공)
   },
   {
     id: 2, name: '남강 건너기', title: '남강 건너기',

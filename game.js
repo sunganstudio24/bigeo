@@ -342,6 +342,14 @@ function runStageTest() {
     if (!pullOut.ok) problems.push(`${stage.id}: 아요 추천 + 30° 당겨 쏘기로 못 깸`);
     const bare = simulateCraft(freshGrid(R));
     if (stageOutcome(stage, analyzeCraft(freshGrid(R)), bare, R).ok) problems.push(`${stage.id}: 조종석만으로도 깸(너무 쉬움)`);
+    // 첫 스테이지는 조종석 옆 어디든 날개 1장만 달아도 자동 발사로 성공해야 한다
+    if (stage.id === 1) {
+      if (recInfo.partCount > 2) problems.push('1: 아요 추천이 부품 2개를 넘음');
+      for (const b of [['..W..', '..C..', '.....'], ['.....', '..C..', '..W..'], ['.....', '.WC..', '.....'], ['.....', '..CW.', '.....']]) {
+        const g = fitGrid(gridFromRows(b), R);
+        if (!stageOutcome(stage, analyzeCraft(g), simulateCraft(g), R).ok) problems.push(`1: 날개 1장(${b.join('/')})으로 못 깸`);
+      }
+    }
     // 별 3개 찾기
     let three = null;
     const each = [false, false, false];
