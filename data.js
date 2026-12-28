@@ -90,6 +90,9 @@ const FLIGHT_TEXT = {
   bellowsHint: '풀무를 꾹 눌러!',
   rotorHint: '화면을 톡톡!',
   starBox: '별 상자!',
+  tree: '바스락!',   // 나무에 걸렸을 때
+  cloud: '폭신!',    // 구름에 들어갔을 때
+  wind: '휘잉!',     // 바람을 탔을 때
   rebuild: '다시 만들기', // 조준·비행 중에 늘 보이는 버튼
 };
 
@@ -127,6 +130,9 @@ const FREE_RECOMMEND = ['.WWW.', 'TFCF.', '.WWW.'];
 // locked: 옮길 수 없는 짐 [{ r: 줄(0 위), c: 칸(0 뒤), key }], box: 하늘의 별 상자 { x: 거리 m, y: 높이 m, r: 크기 m }
 // stars: 별 조건 3개 — goal 목표 도착 / maxParts 부품 n개 이하로 성공(조종석·짐 빼고) / box 별 상자 지나가기
 //                      distance n m 이상 / height n m 이상
+// path: 날아가는 길의 요소(없으면 빈 하늘). x·y = 가운데 자리 m, w·h = 너비·높이 m
+//   wind 바람(ax 앞으로 +·뒤로 -, ay 위로 +) / cloud 폭신한 구름(r 크기) / tree 나무(x 자리, h 키, r 잎 크기)
+// pathHint: 조립 화면에서 하모가 길을 알려 주는 한 문장
 // recommend: '아요 추천' 조립(오른쪽이 앞)
 const STAGES = [
   {
@@ -145,6 +151,8 @@ const STAGES = [
     parts: { cockpit: 1, frame: 3, wing: 5, weight: 2 }, newParts: ['weight'],
     locked: [{ r: 1, c: 4, key: 'weight' }],
     box: { x: 42, y: 24, r: 6 },
+    path: [{ type: 'wind', x: 32, y: 22, w: 20, h: 28, ax: 0, ay: 5 }, { type: 'tree', x: 50, h: 10, r: 4 }],
+    pathHint: '남강 위에는 위로 부는 바람이 있고, 건너편에는 나무가 있어!',
     stars: [{ type: 'goal' }, { type: 'maxParts', value: 4 }, { type: 'box' }],
     recommend: ['..WW.', '..CW.', '..WW.'],
   },
@@ -154,6 +162,8 @@ const STAGES = [
     goal: { type: 'height', value: 56 },
     parts: { cockpit: 1, frame: 3, wing: 4, weight: 1, rotor: 3 }, newParts: ['rotor'],
     box: { x: 22, y: 59, r: 6 },
+    path: [{ type: 'wind', x: 20, y: 46, w: 12, h: 22, ax: 0, ay: 10 }, { type: 'cloud', x: 40, y: 50, r: 6 }],
+    pathHint: '위로 부는 바람에 들어가면 더 높이 떠오를 수 있어!',
     stars: [{ type: 'goal' }, { type: 'maxParts', value: 4 }, { type: 'box' }],
     recommend: ['.RRR.', '.FCF.', '.....'],
   },
@@ -163,6 +173,8 @@ const STAGES = [
     goal: { type: 'distance', value: 100 },
     parts: { cockpit: 1, frame: 3, wing: 6, weight: 1, rotor: 2, bellows: 3 }, newParts: ['bellows'],
     box: { x: 80, y: 28, r: 6 },
+    path: [{ type: 'wind', x: 62, y: 34, w: 12, h: 30, ax: -5.5, ay: 0 }, { type: 'tree', x: 90, h: 13, r: 4 }],
+    pathHint: '가는 길에 맞바람이 불어, 풀무로 힘차게 밀어 보자!',
     stars: [{ type: 'goal' }, { type: 'maxParts', value: 5 }, { type: 'box' }],
     recommend: ['.WW..', 'BFCB.', '.WW..'],
   },
@@ -172,6 +184,8 @@ const STAGES = [
     goal: { type: 'distance', value: 100 },
     parts: { cockpit: 1, frame: 4, wing: 10, weight: 2, rotor: 3, bellows: 3, wheel: 2, tail: 2 }, newParts: ['wheel', 'tail'],
     box: { x: 70, y: 31, r: 6 },
+    path: [{ type: 'cloud', x: 54, y: 44, r: 6 }, { type: 'wind', x: 92, y: 16, w: 18, h: 28, ax: 0, ay: 5 }, { type: 'tree', x: 116, h: 11, r: 4 }],
+    pathHint: '구름은 폭신해서 느려지고, 위로 부는 바람은 비거를 띄워 줘!',
     stars: [{ type: 'goal' }, { type: 'distance', value: 130 }, { type: 'box' }],
     recommend: ['.WWW.', 'TFCF.', '.WWW.'],
   },
@@ -199,6 +213,16 @@ const STAGE_MODE_TEXT = {
   goalFlag: '목표',
   goalHeightLabel: '목표 높이',
   allOpen: '스테이지 모두 열기',
+};
+
+// 날아가는 길의 요소 수치(놓는 자리는 STAGES의 path). 바꾼 뒤에는 runPathTest()로 꼭 확인
+const PATH = {
+  windPerWing: 1,     // 날개 하나가 바람을 받는 정도(날개가 많을수록 바람을 많이 탐)
+  windPerRotor: 0.5,  // 회전날개 하나가 바람을 받는 정도
+  windBody: 0.5,      // 몸통이 바람을 받는 정도
+  cloudSlow: 0.5,     // 구름 속에서 느려지는 정도(클수록 폭신하게 붙잡음)
+  treeKeep: 0.15,     // 나무에 걸린 뒤 남는 빠르기 비율
+  treeReach: 1.5,     // 비거가 이만큼(m) 가까우면 나무에 걸림
 };
 
 // 비행 계산 값(단위: m, 초). 바꾼 뒤에는 runAllCombos()로 꼭 확인
@@ -294,6 +318,9 @@ const FEEDBACK = {
   bellowsIdle: '풀무 버튼을 눌러야 바람이 나와!',
   bellowsOut: '풀무 바람이 다 떨어지니까 금방 내려왔어. 날개를 더 달아 볼까?',
   wobble: '비거가 흔들려서 힘이 빠졌어. 연 꼬리를 달아 볼까?',
+  // 길 위의 요소 때문에 목표에 못 닿았을 때
+  treeHit: '나무에 폭신하게 걸렸어. 더 높이 날아 볼까?',
+  headWind: '맞바람에 밀려서 느려졌어. 풀무로 더 밀어 볼까?',
   rotorFly: '회전날개 덕분에 제자리에서 둥실 떠올랐어!',
   bellowsFly: '풀무 바람으로 쌩 날아갔어!',
   glide: '균형이 딱 맞아서 바람을 타고 멀리 미끄러졌어!',

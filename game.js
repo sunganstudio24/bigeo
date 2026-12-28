@@ -113,10 +113,11 @@ function launchSpeedOf(info, power) {
 }
 
 // 비행 시작. angle(도)·power(0~1)는 당겨서 쏘기 결과
-function startFlight(info, angle, power) {
+// path: 날아가는 길의 바람·구름·나무(없으면 빈 하늘)
+function startFlight(info, angle, power, path) {
   const F = CRAFT_FLIGHT, v = launchSpeedOf(info, power);
   const st = {
-    info, angle, power, x: 0, y: F.launchHeight, vx: v * Math.cos(angle * DEG), vy: v * Math.sin(angle * DEG),
+    info, angle, power, path: path || [], treeHits: [], windPush: 0, x: 0, y: F.launchHeight, vx: v * Math.cos(angle * DEG), vy: v * Math.sin(angle * DEG),
     theta: angle, omega: 0, t: 0, step: 0, gauge: info.gauge, tapsLeft: info.taps, spin: 0,
     tapsUsed: 0, blowTime: 0, blowing: false, tumbling: false, done: false, crashed: false, endedBy: '',
     maxY: F.launchHeight, maxSpeed: v, wobble: 0, wobbleN: 0, minTheta: angle,
@@ -172,6 +173,18 @@ function stepFlight(st, blowing, dt) {
     st.spin *= Math.exp(-F.rotorDecay * dt);
     if (st.spin < 0.01) st.spin = 0;
   }
+  // 길 위의 바람과 구름
+  for (const o of st.path) {
+    if (o.type === 'wind' && Math.abs(st.x - o.x) <= o.w / 2 && Math.abs(st.y - o.y) <= o.h / 2) {
+      const catchK = (PATH.windBody + PATH.windPerWing * I.lift + PATH.windPerRotor * I.rotor) / I.mass;
+      ax += o.ax * catchK;
+      ay += o.ay * catchK;
+      st.windPush += o.ax * catchK * dt;
+    } else if (o.type === 'cloud' && Math.hypot(st.x - o.x, st.y - o.y) <= o.r) {
+      ax -= PATH.cloudSlow * st.vx;
+      ay -= PATH.cloudSlow * st.vy;
+    }
+  }
   // 기울기: 무게중심이 양력 중심보다 앞이면 고개를 숙이고, 뒤면 고개를 든다
   if (st.tumbling) {
     st.omega = (st.omega < 0 ? -1 : 1) * F.tumbleSpin;
@@ -195,6 +208,14 @@ function stepFlight(st, blowing, dt) {
   st.vx += ax * dt; st.vy += ay * dt;
   st.x += st.vx * dt; st.y += st.vy * dt;
   st.t += dt; st.step++;
+  // 나무: 폭신한 잎에 걸리면 거의 멈춘다(나무마다 한 번)
+  for (const o of st.path) {
+    if (o.type !== 'tree' || st.treeHits.includes(o)) continue;
+    if (Math.hypot(st.x - o.x, st.y - (o.h - o.r)) <= o.r + PATH.treeReach || (Math.abs(st.x - o.x) <= PATH.treeReach && st.y < o.h - o.r)) {
+      st.treeHits.push(o);
+      st.vx *= PATH.treeKeep; st.vy *= PATH.treeKeep; st.omega = 0; st.tumbling = false;
+    }
+  }
   if (st.y > F.ceiling) { st.y = F.ceiling; st.vy = Math.min(st.vy, 0); }
   if (st.x < -12) { st.x = -12; st.vx = Math.max(0, st.vx); }
   st.maxY = Math.max(st.maxY, st.y);
@@ -221,7 +242,7 @@ function flightSummary(st, allowed) {
     distance, crashed: st.crashed, endedBy: st.endedBy, maxHeight: Math.round(st.maxY),
     simSeconds: st.t, maxSpeed: st.maxSpeed, wobble, tapsUsed: st.tapsUsed, blowTime: st.blowTime,
     inRiver: st.x >= w.riverStart && st.x < w.riverEnd, angle: Math.round(st.angle), samples: st.samples,
-    style: st.info.style,
+    style: st.info.style, treeHit: st.treeHits.length > 0, windPush: st.windPush,
   };
   s.grade = gradeOf(distance, st.crashed);
   s.feedback = craftFeedbackKey(st.info, s, allowed);
@@ -242,6 +263,14 @@ function craftFeedbackKey(info, s, allowed) {
   if (info.style === 'bellows') return s.blowTime > 0 ? (s.distance < CONFIG.grades.goodFrom ? 'bellowsOut' : 'bellowsFly') : 'bellowsIdle';
   if (info.steady === 0 && s.wobble > F.wobbleWarn && (!allowed || allowed.includes('tail'))) return 'wobble';
   return 'glide';
+}
+
+// 목표에 못 닿았고 조립에 큰 문제가 없으면, 길 위의 나무·맞바람을 이유로 알려 준다
+function pathFeedbackKey(s, allowed) {
+  if (!['glide', 'wobble', 'rotorFly', 'bellowsFly', 'bellowsOut'].includes(s.feedback)) return s.feedback;
+  if (s.treeHit) return 'treeHit';
+  if (s.windPush < -1 && (!allowed || allowed.includes('bellows'))) return 'headWind';
+  return s.feedback;
 }
 
 // 세게 내려앉았을 때 튕겨 나갈 부품 목록(연출용, 늘 같은 결과). 남은 부품은 조종석에 이어져 있다
@@ -270,7 +299,7 @@ function breakPlan(grid, st) {
 // 자동 조작으로 끝까지 날린다(검사용): 풀무는 처음부터 다 쓰고, 회전날개는 tapEvery초마다 두드림
 function simulateCraft(grid, opt = {}) {
   const info = analyzeCraft(grid);
-  const st = startFlight(info, opt.angle === undefined ? CRAFT_FLIGHT.autoAngle : opt.angle, opt.power === undefined ? 1 : opt.power);
+  const st = startFlight(info, opt.angle === undefined ? CRAFT_FLIGHT.autoAngle : opt.angle, opt.power === undefined ? 1 : opt.power, opt.path);
   const tapEvery = opt.tapEvery === undefined ? 0.9 : opt.tapEvery;
   let nextTap = opt.tapFrom === undefined ? 0.3 : opt.tapFrom;
   while (!st.done) {
@@ -360,18 +389,19 @@ function runStageTest() {
     for (const l of R.locked) want[l.r][l.c] = l.key;
     if (gridToRows(rec).join('/') !== gridToRows(want).join('/')) problems.push(`${stage.id}: 아요 추천이 부품 개수·종류를 넘음`);
     if (!recInfo.valid) problems.push(`${stage.id}: 아요 추천 조립이 올바르지 않음`);
-    const auto = simulateCraft(rec), autoOut = stageOutcome(stage, recInfo, auto, R);
-    const pull = simulateCraft(rec, { angle: 30, power: 1 }), pullOut = stageOutcome(stage, recInfo, pull, R);
+    const path = stage.path;
+    const auto = simulateCraft(rec, { path }), autoOut = stageOutcome(stage, recInfo, auto, R);
+    const pull = simulateCraft(rec, { angle: 30, power: 1, path }), pullOut = stageOutcome(stage, recInfo, pull, R);
     if (!autoOut.ok) problems.push(`${stage.id}: 아요 추천 + 자동 발사로 못 깸`);
     if (!pullOut.ok) problems.push(`${stage.id}: 아요 추천 + 30° 당겨 쏘기로 못 깸`);
-    const bare = simulateCraft(freshGrid(R));
+    const bare = simulateCraft(freshGrid(R), { path });
     if (stageOutcome(stage, analyzeCraft(freshGrid(R)), bare, R).ok) problems.push(`${stage.id}: 조종석만으로도 깸(너무 쉬움)`);
     // 첫 스테이지는 조종석 옆 어디든 날개 1장만 달아도 자동 발사로 성공해야 한다
     if (stage.id === 1) {
       if (recInfo.partCount > 2) problems.push('1: 아요 추천이 부품 2개를 넘음');
       for (const b of [['..W..', '..C..', '.....'], ['.....', '..C..', '..W..'], ['.....', '.WC..', '.....'], ['.....', '..CW.', '.....']]) {
         const g = fitGrid(gridFromRows(b), R);
-        if (!stageOutcome(stage, analyzeCraft(g), simulateCraft(g), R).ok) problems.push(`1: 날개 1장(${b.join('/')})으로 못 깸`);
+        if (!stageOutcome(stage, analyzeCraft(g), simulateCraft(g, { path }), R).ok) problems.push(`1: 날개 1장(${b.join('/')})으로 못 깸`);
       }
     }
     // 별 3개 찾기
@@ -382,7 +412,7 @@ function runStageTest() {
       const g = fitGrid(gridFromRows(b), R), info = analyzeCraft(g);
       if (!info.valid) continue;
       for (const o of flyOpts) {
-        const out = stageOutcome(stage, info, simulateCraft(g, o), R);
+        const out = stageOutcome(stage, info, simulateCraft(g, { ...o, path }), R);
         out.stars.forEach((v, i) => { if (v) each[i] = true; });
         if (out.stars.every(Boolean)) { three = `${gridToRows(g).join('/')} ${o.angle}° ${o.power}`; break; }
       }
@@ -497,6 +527,55 @@ function runAllCombos() {
   if (problems.length) console.warn('문제 ' + problems.length + '건:\n' + problems.join('\n'));
   else console.log(`대표 조립 ${rows.length}종 검사 통과`);
   return { rows, styles, problems };
+}
+
+// 길 위 요소 검사 — 브라우저 콘솔에서 runPathTest() 실행
+// 바람·구름·나무가 제자리에 있고, 늘 같은 결과이고, 어떤 조립이 좋은지를 실제로 바꾸는지 확인한다
+function runPathTest() {
+  const F = CRAFT_FLIGHT, rows = [], problems = [], rng = createRng(20261228), keys = Object.keys(PARTS).filter(k => k !== 'cockpit');
+  if ((STAGES[0].path || []).length) problems.push('1: 첫 스테이지는 빈 하늘이어야 함');
+  for (const stage of STAGES) {
+    const path = stage.path || [], R = rulesFromStage(stage), tag = stage.id + '';
+    for (const o of path) {
+      const nums = o.type === 'wind' ? [o.x, o.y, o.w, o.h, o.ax, o.ay] : o.type === 'cloud' ? [o.x, o.y, o.r] : o.type === 'tree' ? [o.x, o.h, o.r] : [NaN];
+      if (!nums.every(Number.isFinite)) { problems.push(`${tag}: ${o.type} 수치가 잘못됨`); continue; }
+      const half = o.type === 'wind' ? o.w / 2 : o.r;
+      if (o.x - half < 8 || o.x + half > F.worldEnd) problems.push(`${tag}: ${o.type}이 출발점에 너무 가깝거나 화면 밖`);
+      if (o.type === 'tree' && o.x < CONFIG.world.riverEnd) problems.push(`${tag}: 나무가 강에 서 있음`);
+    }
+    if (!path.length) { rows.push({ 스테이지: tag, 요소: '없음' }); continue; }
+    if (!stage.pathHint) problems.push(`${tag}: 길 안내 문장이 없음`);
+    // 대표 조립: 길이 있을 때와 없을 때 비교
+    const seen = new Set(), felt = path.map(() => false);
+    let helped = 0, blocked = 0, count = 0;
+    for (const b of [stage.recommend, ...(TEST_STAGE_SOLUTIONS[stage.id] || []), ...Object.values(TEST_CRAFTS)]) {
+      const g = fitGrid(gridFromRows(b), R), info = analyzeCraft(g), id = gridToRows(g).join('/');
+      if (seen.has(id) || !info.valid) continue;
+      seen.add(id); count++;
+      const a = simulateCraft(g, { path }), again = simulateCraft(g, { path }), free = simulateCraft(g);
+      if (a.st.x !== again.st.x || a.st.y !== again.st.y || a.st.t !== again.st.t) problems.push(`${tag} ${id}: 결과가 매번 다름`);
+      path.forEach((o, i) => { if (!felt[i] && simulateCraft(g, { path: [o] }).st.x !== free.st.x) felt[i] = true; });
+      const okA = stageOutcome(stage, info, a, R).ok, okF = stageOutcome(stage, info, free, R).ok;
+      if (okA && !okF) helped++;
+      if (!okA && okF) blocked++;
+    }
+    path.forEach((o, i) => { if (!felt[i]) problems.push(`${tag}: ${o.type}에 닿는 대표 조립이 없음`); });
+    if ([2, 3, 4].includes(stage.id) && helped + blocked < 2) problems.push(`${tag}: 길 때문에 결과가 달라지는 조립이 ${helped + blocked}개뿐`);
+    // 아무렇게나 만든 조립도 안전하게 끝나나
+    for (let i = 0; i < 60; i++) {
+      const g = emptyGrid();
+      g[1][2] = 'cockpit';
+      for (let r = 0; r < GRID.rows; r++) for (let c = 0; c < GRID.cols; c++) if (!g[r][c] && rng() < 0.5) g[r][c] = keys[Math.floor(rng() * keys.length)];
+      if (!analyzeCraft(g).valid) continue;
+      const r = simulateCraft(g, { path, angle: 10 + rng() * 50, power: 0.7 + rng() * 0.3 });
+      if (r.endedBy === 'error' || r.endedBy === 'timeout') problems.push(`${tag} ${gridToRows(g).join('/')}: ${r.endedBy}`);
+    }
+    rows.push({ 스테이지: tag, 요소: path.map(o => o.type).join(', '), '비교한 조립': count, '덕분에 성공': helped, '막혀서 실패': blocked });
+  }
+  console.table(rows);
+  if (problems.length) console.warn('문제 ' + problems.length + '건:\n' + problems.join('\n'));
+  else console.log('길 위 요소 검사 통과');
+  return { rows, problems };
 }
 
 // 부서짐 검사 — 브라우저 콘솔에서 runBreakTest() 실행
@@ -1909,6 +1988,65 @@ function drawStarBox(c, x, y, now, open) {
   star5(c, 0, open ? -48 : 2, open ? 34 : 22, open ? '#f0b400' : '#ffd94a');
   c.restore();
 }
+// ----- 길 위의 요소 그림(크기는 픽셀, 원점이 가운데) -----
+// 바람: 부는 쪽으로 흘러가는 화살 무늬. dir = 부는 방향(라디안, 화면 기준)
+// size = 화살표 크기(없으면 자리에 맞춤), back = 바탕색
+function drawWind(c, w, h, dir, now, size, back) {
+  c.save();
+  roundBox(c, -w / 2, -h / 2, w, h, Math.min(w, h) * 0.25);
+  c.fillStyle = back || 'rgba(255,255,255,0.26)'; c.fill();
+  c.clip();
+  const vertical = Math.abs(Math.sin(dir)) > 0.7, len = vertical ? h : w, wide = vertical ? w : h, a = size || 27, gap = a * 4;
+  const lanes = Math.max(1, Math.floor(wide / (a * 3.4)));
+  c.rotate(dir);
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  const shift = (now / 1000 * gap * 1.1) % gap;
+  c.beginPath();
+  for (let n = 0; n < lanes; n++) for (let x = -len / 2 - gap + shift + (n % 2 ? gap / 2 : 0); x < len / 2 + gap; x += gap) {
+    const y = ((n + 0.5) / lanes - 0.5) * wide;
+    c.moveTo(x - a * 1.5, y); c.lineTo(x + a, y);
+    c.moveTo(x, y - a * 0.8); c.lineTo(x + a, y); c.lineTo(x, y + a * 0.8);
+  }
+  c.strokeStyle = '#2f7fa8'; c.lineWidth = a * 0.7; c.stroke();
+  c.strokeStyle = '#ffffff'; c.lineWidth = a * 0.34; c.stroke();
+  c.restore();
+}
+function drawPuff(c, r) {
+  c.beginPath();
+  for (const [x, y, k] of [[-0.62, 0.18, 0.46], [-0.2, -0.24, 0.58], [0.36, -0.12, 0.52], [0.68, 0.24, 0.4], [0.05, 0.3, 0.52]]) { c.moveTo((x + k) * r, y * r); c.arc(x * r, y * r, k * r, 0, Math.PI * 2); }
+  c.lineJoin = 'round'; c.strokeStyle = C.ink; c.lineWidth = 9; c.stroke();
+  c.fillStyle = '#ffffff'; c.fill();
+}
+// 나무: 원점이 땅. h 키, r 잎 크기, sway 흔들림(라디안)
+function drawTree(c, h, r, sway) {
+  c.save();
+  c.rotate(sway || 0);
+  roundBox(c, -r * 0.16, -h + r, r * 0.32, h - r, 4); fillStroke(c, C.woodDark, 5);
+  c.beginPath();
+  for (const [x, y, k] of [[0, -0.36, 0.64], [-0.44, 0.2, 0.56], [0.44, 0.2, 0.56]]) { c.moveTo((x + k) * r, -h + r + y * r); c.arc(x * r, -h + r + y * r, k * r, 0, Math.PI * 2); }
+  c.strokeStyle = C.ink; c.lineWidth = 9; c.stroke();
+  c.fillStyle = '#6fae4e'; c.fill();
+  c.fillStyle = '#93cb6c'; circle(c, -r * 0.18, -h + r * 0.5, r * 0.24); c.fill();
+  c.restore();
+}
+// 구름은 미리 그려 두고 복사한다(반투명으로 겹쳐도 안쪽 선이 비치지 않게)
+const puffCache = {};
+function puffImage(r) {
+  if (puffCache[r]) return puffCache[r];
+  const p = puffCache[r] = document.createElement('canvas');
+  p.width = p.height = Math.ceil(r * 2.6);
+  const c = p.getContext('2d');
+  c.translate(p.width / 2, p.height / 2);
+  drawPuff(c, r);
+  return p;
+}
+const windDir = o => Math.atan2(-o.ay, o.ax);
+// 스테이지 카드용 작은 그림
+function drawPathIcon(c, o, s) {
+  if (o.type === 'wind') drawWind(c, s, s, windDir(o), 480, s * 0.3, '#cfe8f5');
+  else if (o.type === 'cloud') drawPuff(c, s * 0.44);
+  else { c.translate(0, s * 0.46); drawTree(c, s * 0.92, s * 0.36); }
+}
 // 다섯 꼭짓점 별
 function star5(c, x, y, r, fill) {
   c.beginPath();
@@ -2380,6 +2518,7 @@ function startStage(id) {
   // 하모가 조립 화면에서 차례로 말한다(처음 온 아이에게만 짧은 이야기)
   game.talk = [{ text: stage.intro }];
   if (!game.storyTold) { game.storyTold = true; game.talk.unshift({ text: STORY.short }); }
+  if (stage.pathHint) game.talk.push({ text: stage.pathHint });
   for (const k of stage.newParts) if (!game.tutSeen.has('part:' + k)) game.talk.push({ text: PARTS[k].intro, part: k });
   go('build');
 }
@@ -2412,6 +2551,14 @@ screens.stagePick = {
       const stars = el('span', 'sp-stars'), got = all[st.id] || [];
       for (let i = 0; i < 3; i++) stars.append(el('span', 'sp-star' + (got[i] ? ' on' : ''), '★'));
       card.append(stars);
+      // 가는 길에 있는 바람·구름·나무
+      const road = st.path || [];
+      if (road.length) {
+        const rp = el('canvas', 'sp-path'), rc = rp.getContext('2d');
+        rp.width = 300; rp.height = 100;
+        road.forEach((o, i) => { rc.save(); rc.translate(150 + (i - (road.length - 1) / 2) * 98, 50); drawPathIcon(rc, o, 86); rc.restore(); });
+        card.append(rp);
+      }
       if (!open) {
         const lock = el('span', 'stage-lock');
         lock.append(icon('lock'), el('span', '', T.locked));
@@ -2766,6 +2913,8 @@ screens.flight = {
     this.pauseAt = 0;
     this.laughing = false; this.laughShown = false; this.goalOk = false;
     this.pieces = []; this.seat = null;
+    this.path = (this.stage && this.stage.path) || [];
+    this.touched = new Map(); // 닿은 요소 → 닿은 때
     this.boxOpen = false; this.boxAt = 0; this.prevPos = null;
     this.aim = { angle: K.startAngle, power: K.startPower, active: false, dragging: false, pull: 0, previewKey: '', preview: [], pointerId: null };
     this.aimStart = performance.now();
@@ -2778,7 +2927,7 @@ screens.flight = {
   onResume() { this.aimStart += performance.now() - this.pauseAt; this.pauseAt = 0; this.last = 0; },
 
   launch(angle, power, auto) {
-    this.st = startFlight(this.info, angle, power);
+    this.st = startFlight(this.info, angle, power, this.path);
     this.phase = 'fly';
     this.flyFrom = performance.now() + (auto ? READY_MS : 0);
     this.last = 0;
@@ -2906,7 +3055,7 @@ screens.flight = {
       // 예상 궤적(앞부분만, 조작 없이)
       const key = Math.round(a.angle) + '/' + a.power.toFixed(2);
       if (key !== a.previewKey) {
-        const st = startFlight(this.info, a.angle, a.power);
+        const st = startFlight(this.info, a.angle, a.power, this.path);
         while (!st.done) stepFlight(st, false, SIM_STEP);
         a.preview = st.samples.slice(0, Math.ceil(st.samples.length * K.previewShare));
         a.previewKey = key;
@@ -2966,6 +3115,37 @@ screens.flight = {
       ctx.font = '900 84px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       haloText(ctx, q.text || CONTROL_TEXT.drumPop, q.x, q.y - k * 70);
       ctx.restore();
+    }
+  },
+  // 길 위의 요소. 구름만 비거 앞에 그려서 폭 싸인 것처럼 보이게 한다
+  drawPath(now, front) {
+    for (const o of this.path) {
+      if ((o.type === 'cloud') !== front) continue;
+      const at = this.touched.get(o), age = at === undefined ? Infinity : now - at;
+      ctx.save();
+      if (o.type === 'wind') { ctx.translate(px(o.x), py(o.y)); drawWind(ctx, o.w * WORLD_SCALE_X, o.h * WORLD_SCALE, windDir(o), now); }
+      else if (o.type === 'cloud') {
+        ctx.translate(px(o.x), py(o.y));
+        const squash = age < 500 ? Math.sin(age / 500 * Math.PI) * 0.12 : 0;
+        ctx.scale(1 + squash, 1 - squash); ctx.globalAlpha = 0.82;
+        const pic = puffImage(o.r * WORLD_SCALE);
+        ctx.drawImage(pic, -pic.width / 2, -pic.height / 2);
+      } else { ctx.translate(px(o.x), GROUND_Y); drawTree(ctx, o.h * WORLD_SCALE, o.r * WORLD_SCALE, age < 700 ? Math.sin(age / 55) * 0.07 * (1 - age / 700) : 0); }
+      ctx.restore();
+    }
+  },
+  // 처음 닿은 순간에 짧은 소리와 글자
+  touchPath(now) {
+    const st = this.st;
+    for (const o of this.path) {
+      if (this.touched.has(o)) continue;
+      const hit = o.type === 'tree' ? st.treeHits.includes(o)
+        : o.type === 'cloud' ? Math.hypot(st.x - o.x, st.y - o.y) <= o.r
+          : Math.abs(st.x - o.x) <= o.w / 2 && Math.abs(st.y - o.y) <= o.h / 2;
+      if (!hit) continue;
+      this.touched.set(o, now);
+      sfx.play(o.type === 'tree' ? 'break' : o.type === 'cloud' ? 'found' : 'wind');
+      this.pops.push({ x: px(st.x) + 40, y: py(st.y) - 110, at: now, text: FLIGHT_TEXT[o.type] });
     }
   },
   // 하늘의 별 상자: 지나가면 열리고 반짝
@@ -3100,7 +3280,7 @@ screens.flight = {
   draw(now) {
     if (game.tut && this.pauseAt) now = this.pauseAt;
     drawBg();
-    if (this.phase === 'aim') { this.drawBox(now); this.drawAim(now); this.drawReadout(0); return; }
+    if (this.phase === 'aim') { this.drawPath(now, false); this.drawPath(now, true); this.drawBox(now); this.drawAim(now); this.drawReadout(0); return; }
     this.advance(now);
     const st = this.st;
     if (now < this.flyFrom) {
@@ -3108,6 +3288,8 @@ screens.flight = {
       ctx.font = '900 110px system-ui, sans-serif';
       ctx.fillText(TEXT.go, 960, 280);
     }
+    this.touchPath(now);
+    this.drawPath(now, false);
     this.drawTrail();
     this.drawBox(now);
     let y = py(st.y), pitch = st.theta;
@@ -3120,6 +3302,7 @@ screens.flight = {
       info: this.info, spin: this.spinA, blow: st.blowing, blowT: now / 250, wave: now / 160, roll: -st.x / 3,
       empty: this.laughing && this.pieces.length > 0,
     });
+    this.drawPath(now, true);
     if (this.landedAt) { this.drawLanding(now - this.landedAt); this.drawPieces(now - this.landedAt); }
     this.drawTaps(now);
     this.drawReadout(st.x);
@@ -3260,7 +3443,7 @@ screens.result = {
     ui.append(panel);
 
     const bubble = el('div', 'bubble challenge-bubble' + (out.ok ? ' ok' : ''));
-    bubble.append(el('p', '', FEEDBACK[fl.feedback]));
+    bubble.append(el('p', '', FEEDBACK[out.ok ? fl.feedback : pathFeedbackKey(fl, R.allowed)]));
     if (saved.merged.every(Boolean) && saved.fresh.some(Boolean)) bubble.append(el('p', 'cheer', T.allStars));
     else if (opened) bubble.append(el('p', 'cheer', T.opened));
     else if (saved.fresh.some(Boolean)) bubble.append(el('p', 'cheer', T.newStar));

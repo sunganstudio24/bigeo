@@ -713,6 +713,7 @@ html, body {
 .sp-pic { width: 7.5rem; height: 4.4rem; }
 .sp-card .stage-goal { font-size: 1.3rem; }
 .sp-stars { display: flex; gap: 0.1rem; font-size: 2rem; line-height: 1; }
+.sp-path { width: 8rem; height: 2.67rem; margin-top: 0.35rem; }
 .sp-star { color: #d9d3c4; -webkit-text-stroke: 0.06rem var(--ink); }
 .sp-star.on { color: #f0b400; }
 .btn.story-again { right: 0.75rem; top: 0.35rem; width: 10.5rem; min-height: 2.8rem; font-size: 1.25rem; padding: 0.1rem 0.4rem; }
