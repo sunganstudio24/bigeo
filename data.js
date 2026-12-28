@@ -132,6 +132,7 @@ const FREE_RECOMMEND = ['.WWW.', 'TFCF.', '.WWW.'];
 //                      distance n m 이상 / height n m 이상
 // path: 날아가는 길의 요소(없으면 빈 하늘). x·y = 가운데 자리 m, w·h = 너비·높이 m
 //   wind 바람(ax 앞으로 +·뒤로 -, ay 위로 +) / cloud 폭신한 구름(r 크기) / tree 나무(x 자리, h 키, r 잎 크기)
+// baks: 터뜨리는 박(닿으면 펑 열림, 비행에는 영향 없음). x·y = 가운데 자리 m, pole: true면 장대에 매달림(강 위에는 세우지 않기)
 // pathHint: 조립 화면에서 하모가 길을 알려 주는 한 문장
 // recommend: '아요 추천' 조립(오른쪽이 앞)
 const STAGES = [
@@ -141,6 +142,7 @@ const STAGES = [
     goal: { type: 'distance', value: 50 },
     parts: { cockpit: 1, frame: 2, wing: 4 }, newParts: ['wing', 'frame'],
     box: { x: 30, y: 40, r: 6 },
+    baks: [{ x: 42, y: 22 }], // 추천 조립이면 첫 판에 바로 터짐
     stars: [{ type: 'goal' }, { type: 'maxParts', value: 2 }, { type: 'box' }],
     recommend: ['..W..', '..C..', '..W..'], // 첫 판은 날개 2장이면 충분(1장으로도 성공)
   },
@@ -151,6 +153,7 @@ const STAGES = [
     parts: { cockpit: 1, frame: 3, wing: 5, weight: 2 }, newParts: ['weight'],
     locked: [{ r: 1, c: 4, key: 'weight' }],
     box: { x: 42, y: 24, r: 6 },
+    baks: [{ x: 58, y: 14, pole: true }, { x: 21, y: 43 }],
     path: [{ type: 'wind', x: 32, y: 22, w: 20, h: 28, ax: 0, ay: 5 }, { type: 'tree', x: 50, h: 10, r: 4 }],
     pathHint: '남강 위에는 위로 부는 바람이 있고, 건너편에는 나무가 있어!',
     stars: [{ type: 'goal' }, { type: 'maxParts', value: 4 }, { type: 'box' }],
@@ -162,6 +165,7 @@ const STAGES = [
     goal: { type: 'height', value: 56 },
     parts: { cockpit: 1, frame: 3, wing: 4, weight: 1, rotor: 3 }, newParts: ['rotor'],
     box: { x: 22, y: 59, r: 6 },
+    baks: [{ x: 38, y: 28 }, { x: 8, y: 54 }],
     path: [{ type: 'wind', x: 20, y: 46, w: 12, h: 22, ax: 0, ay: 10 }, { type: 'cloud', x: 40, y: 50, r: 6 }],
     pathHint: '위로 부는 바람에 들어가면 더 높이 떠오를 수 있어!',
     stars: [{ type: 'goal' }, { type: 'maxParts', value: 4 }, { type: 'box' }],
@@ -173,6 +177,7 @@ const STAGES = [
     goal: { type: 'distance', value: 100 },
     parts: { cockpit: 1, frame: 3, wing: 6, weight: 1, rotor: 2, bellows: 3 }, newParts: ['bellows'],
     box: { x: 80, y: 28, r: 6 },
+    baks: [{ x: 88, y: 33 }, { x: 46, y: 39 }, { x: 14, y: 56 }],
     path: [{ type: 'wind', x: 62, y: 34, w: 12, h: 30, ax: -5.5, ay: 0 }, { type: 'tree', x: 90, h: 13, r: 4 }],
     pathHint: '가는 길에 맞바람이 불어, 풀무로 힘차게 밀어 보자!',
     stars: [{ type: 'goal' }, { type: 'maxParts', value: 5 }, { type: 'box' }],
@@ -184,6 +189,7 @@ const STAGES = [
     goal: { type: 'distance', value: 100 },
     parts: { cockpit: 1, frame: 4, wing: 10, weight: 2, rotor: 3, bellows: 3, wheel: 2, tail: 2 }, newParts: ['wheel', 'tail'],
     box: { x: 70, y: 31, r: 6 },
+    baks: [{ x: 38, y: 23 }, { x: 30, y: 44 }, { x: 86, y: 21, pole: true }],
     path: [{ type: 'cloud', x: 54, y: 44, r: 6 }, { type: 'wind', x: 92, y: 16, w: 18, h: 28, ax: 0, ay: 5 }, { type: 'tree', x: 116, h: 11, r: 4 }],
     pathHint: '구름은 폭신해서 느려지고, 위로 부는 바람은 비거를 띄워 줘!',
     stars: [{ type: 'goal' }, { type: 'distance', value: 130 }, { type: 'box' }],
@@ -223,6 +229,20 @@ const PATH = {
   cloudSlow: 0.5,     // 구름 속에서 느려지는 정도(클수록 폭신하게 붙잡음)
   treeKeep: 0.15,     // 나무에 걸린 뒤 남는 빠르기 비율
   treeReach: 1.5,     // 비거가 이만큼(m) 가까우면 나무에 걸림
+};
+
+// 터뜨리는 박(운동회 박 터뜨리기). 놓는 자리는 STAGES의 baks. 바꾼 뒤에는 runBakTest()로 확인
+const BAK = {
+  size: 3.6,        // 박 크기(반지름 m)
+  reach: 2.2,       // 비거가 이만큼(m) 가까이만 가도 터짐(클수록 맞히기 쉬움)
+  confetti: 14,     // 색종이 수(저사양 태블릿용으로 적게)
+  seconds: 1.4,     // 색종이가 날리는 시간(초)
+  pop: '펑!',       // 터질 때 튀어나오는 글자
+  cheers: ['잘한다', '멋지다', '최고야'], // 펼쳐지는 천에 적힌 응원(세 글자 안팎, 박 순서대로)
+  hint: '알록달록한 박에 닿으면 펑 하고 열려!', // 처음 만날 때 하모가 하는 말
+  result: '터뜨린 박 {n}/{all}',     // 결과 화면
+  read: '박을 {n}개 터뜨렸어!',      // 결과 화면에서 읽어 주는 말
+  all: '박을 모두 터뜨렸어!',        // 여러 판에 걸쳐 다 터뜨렸을 때
 };
 
 // 비행 계산 값(단위: m, 초). 바꾼 뒤에는 runAllCombos()로 꼭 확인

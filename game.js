@@ -113,11 +113,11 @@ function launchSpeedOf(info, power) {
 }
 
 // 비행 시작. angle(도)·power(0~1)는 당겨서 쏘기 결과
-// path: 날아가는 길의 바람·구름·나무(없으면 빈 하늘)
-function startFlight(info, angle, power, path) {
+// path: 날아가는 길의 바람·구름·나무(없으면 빈 하늘), baks: 터뜨리는 박(움직임은 바꾸지 않음)
+function startFlight(info, angle, power, path, baks) {
   const F = CRAFT_FLIGHT, v = launchSpeedOf(info, power);
   const st = {
-    info, angle, power, path: path || [], treeHits: [], windPush: 0, x: 0, y: F.launchHeight, vx: v * Math.cos(angle * DEG), vy: v * Math.sin(angle * DEG),
+    info, angle, power, path: path || [], treeHits: [], baks: baks || [], bakHits: [], windPush: 0, x: 0, y: F.launchHeight, vx: v * Math.cos(angle * DEG), vy: v * Math.sin(angle * DEG),
     theta: angle, omega: 0, t: 0, step: 0, gauge: info.gauge, tapsLeft: info.taps, spin: 0,
     tapsUsed: 0, blowTime: 0, blowing: false, tumbling: false, done: false, crashed: false, endedBy: '',
     maxY: F.launchHeight, maxSpeed: v, wobble: 0, wobbleN: 0, minTheta: angle,
@@ -216,6 +216,8 @@ function stepFlight(st, blowing, dt) {
       st.vx *= PATH.treeKeep; st.vy *= PATH.treeKeep; st.omega = 0; st.tumbling = false;
     }
   }
+  // 박: 가까이 가면 열린다. 빠르기와 기울기는 그대로
+  st.baks.forEach((b, i) => { if (!st.bakHits.includes(i) && Math.hypot(st.x - b.x, st.y - b.y) <= BAK.size + BAK.reach) st.bakHits.push(i); });
   if (st.y > F.ceiling) { st.y = F.ceiling; st.vy = Math.min(st.vy, 0); }
   if (st.x < -12) { st.x = -12; st.vx = Math.max(0, st.vx); }
   st.maxY = Math.max(st.maxY, st.y);
@@ -242,7 +244,7 @@ function flightSummary(st, allowed) {
     distance, crashed: st.crashed, endedBy: st.endedBy, maxHeight: Math.round(st.maxY),
     simSeconds: st.t, maxSpeed: st.maxSpeed, wobble, tapsUsed: st.tapsUsed, blowTime: st.blowTime,
     inRiver: st.x >= w.riverStart && st.x < w.riverEnd, angle: Math.round(st.angle), samples: st.samples,
-    style: st.info.style, treeHit: st.treeHits.length > 0, windPush: st.windPush,
+    style: st.info.style, treeHit: st.treeHits.length > 0, windPush: st.windPush, bakHits: st.bakHits.slice(),
   };
   s.grade = gradeOf(distance, st.crashed);
   s.feedback = craftFeedbackKey(st.info, s, allowed);
@@ -299,7 +301,7 @@ function breakPlan(grid, st) {
 // 자동 조작으로 끝까지 날린다(검사용): 풀무는 처음부터 다 쓰고, 회전날개는 tapEvery초마다 두드림
 function simulateCraft(grid, opt = {}) {
   const info = analyzeCraft(grid);
-  const st = startFlight(info, opt.angle === undefined ? CRAFT_FLIGHT.autoAngle : opt.angle, opt.power === undefined ? 1 : opt.power, opt.path);
+  const st = startFlight(info, opt.angle === undefined ? CRAFT_FLIGHT.autoAngle : opt.angle, opt.power === undefined ? 1 : opt.power, opt.path, opt.baks);
   const tapEvery = opt.tapEvery === undefined ? 0.9 : opt.tapEvery;
   let nextTap = opt.tapFrom === undefined ? 0.3 : opt.tapFrom;
   while (!st.done) {
@@ -575,6 +577,49 @@ function runPathTest() {
   console.table(rows);
   if (problems.length) console.warn('문제 ' + problems.length + '건:\n' + problems.join('\n'));
   else console.log('길 위 요소 검사 통과');
+  return { rows, problems };
+}
+
+// 박 검사 — 브라우저 콘솔에서 runBakTest() 실행
+// 박이 비행을 바꾸지 않는지, 첫 스테이지는 추천 조립으로 터지는지, 스테이지마다 모두 터뜨릴 방법이 있는지 확인한다
+function runBakTest() {
+  const rows = [], problems = [], F = CRAFT_FLIGHT, big = BAK.size + BAK.reach;
+  for (const stage of STAGES) {
+    const baks = stage.baks || [], path = stage.path, R = rulesFromStage(stage), tag = stage.id + '';
+    if (!baks.length) { problems.push(`${tag}: 박이 없음`); continue; }
+    baks.forEach((b, i) => {
+      if (![b.x, b.y].every(Number.isFinite) || b.x - BAK.size < 2 || b.x + BAK.size > F.worldEnd || b.y > F.ceiling || b.y - BAK.size < terrainAt(b.x)) problems.push(`${tag}: 박 ${i + 1}의 자리가 잘못됨`);
+      if (b.pole && b.x < CONFIG.world.riverEnd + 2) problems.push(`${tag}: 장대가 강이나 언덕에 서 있음`);
+      // 그림이 겹치면 헷갈리므로 별 상자·나무·다른 박과 떨어뜨린다
+      const others = [stage.box, ...(path || []).filter(o => o.type === 'tree').map(o => ({ x: o.x, y: o.h - o.r, r: o.r })), ...baks.slice(0, i)];
+      for (const o of others) if (o && Math.hypot(b.x - o.x, b.y - o.y) < BAK.size + (o === stage.box ? 4 : o.r || BAK.size) + 1) problems.push(`${tag}: 박 ${i + 1}이 다른 그림과 겹침`);
+      if (stage.goal.type === 'distance' && Math.abs(b.x - stage.goal.value) < BAK.size + 0.3) problems.push(`${tag}: 박 ${i + 1}이 목표 깃발과 겹침`);
+    });
+    // 여러 조립과 각도로 날려 본다. 박이 있어도 없어도 비행은 똑같아야 한다
+    const got = new Set();
+    let best = 0, how = '', flights = 0;
+    for (const b of [stage.recommend, ...(TEST_STAGE_SOLUTIONS[stage.id] || [])]) {
+      const g = fitGrid(gridFromRows(b), R);
+      if (!analyzeCraft(g).valid) continue;
+      for (let angle = CONTROL.minAngle; angle <= CONTROL.maxAngle; angle += 5) for (const power of [0.85, 1]) for (const tapEvery of [0.5, 0.9]) {
+        const r = simulateCraft(g, { angle, power, tapEvery, path, baks }), free = simulateCraft(g, { angle, power, tapEvery, path });
+        flights++;
+        if (JSON.stringify(r.samples) !== JSON.stringify(free.samples) || r.distance !== free.distance || r.crashed !== free.crashed) problems.push(`${tag} ${b.join('/')} ${angle}°: 박 때문에 비행이 달라짐`);
+        r.bakHits.forEach(i => got.add(i));
+        if (r.bakHits.length > best) { best = r.bakHits.length; how = `${gridToRows(g).join('/')} ${angle}° ${power}`; }
+      }
+    }
+    baks.forEach((b, i) => { if (!got.has(i)) problems.push(`${tag}: 박 ${i + 1}을 터뜨리는 방법을 못 찾음`); });
+    const rec = fitGrid(gridFromRows(stage.recommend), R), auto = simulateCraft(rec, { path, baks }), pull = simulateCraft(rec, { angle: 30, path, baks });
+    if (stage.id === 1) {
+      if (!auto.bakHits.length || !pull.bakHits.length) problems.push('1: 아요 추천으로 첫 박이 안 터짐');
+    }
+    rows.push({ 스테이지: tag, 박: baks.length, '추천·자동': auto.bakHits.length, '추천·30°': pull.bakHits.length, '여러 판': got.size, '한 판 최대': best, 방법: how, '날린 횟수': flights });
+  }
+  if (BAK.cheers.some(t => t.length > 4)) problems.push('응원 문구가 너무 김');
+  console.table(rows);
+  if (problems.length) console.warn('문제 ' + problems.length + '건:\n' + problems.join('\n'));
+  else console.log('박 검사 통과');
   return { rows, problems };
 }
 
@@ -1255,6 +1300,7 @@ const game = {
   quizHamo: 'quiz',
   mode: 'easy', parts: null, collect: null, stage: 1,
   tut: null, tutSeen: new Set(),
+  bakGot: {}, // 이번 손님이 터뜨린 박 { 스테이지 id: Set(번호) } — 별과 달리 저장하지 않음
 };
 const currentStage = () => CHALLENGE_LEVELS[game.stage - 1];
 
@@ -1299,6 +1345,7 @@ const sfx = {
     else if (name === 'good') { T(660, 0.1, 'sine', 0.2); T(880, 0.1, 'sine', 0.2, 0.08); T(1320, 0.2, 'sine', 0.18, 0.16); }
     else if (name === 'empty') T(240, 0.18, 'triangle', 0.15, 0, 160);
     else if (name === 'break') [520, 390, 620, 460].forEach((f, i) => T(f, 0.07, 'triangle', 0.22, i * 0.07)); // 나무토막이 달그락
+    else if (name === 'bak') { T(180, 0.09, 'triangle', 0.3, 0, 420); [784, 988, 1175, 1568].forEach((f, i) => T(f, 0.13, 'triangle', 0.18, 0.07 + i * 0.07)); } // 퐁 열리고 딩동댕
     else if (name === 'laugh') [660, 780, 720, 880].forEach((f, i) => T(f, 0.11, 'triangle', 0.18, i * 0.13, f * 1.25));
     else if (name === 'tick') T(1100, 0.04, 'square', 0.07);
     else if (name === 'drum') { T(130, 0.22, 'sine', 0.4, 0, 70); T(90, 0.12, 'triangle', 0.25); }
@@ -1370,7 +1417,8 @@ function watchVoices() {
 }
 function bubbleText(n) {
   const ps = n.querySelectorAll('p');
-  return (ps.length ? [...ps].map(p => p.textContent).join(' ') : n.textContent).trim();
+  const text = (ps.length ? [...ps].map(p => p.textContent).join(' ') : n.textContent).trim();
+  return n.dataset.more ? text + ' ' + n.dataset.more : text; // more = 말풍선 밖의 그림을 함께 읽어 주는 말
 }
 // 말풍선이 새로 생기거나 글자가 바뀌면 읽는다
 function watchBubbles() {
@@ -2047,6 +2095,92 @@ function drawPathIcon(c, o, s) {
   else if (o.type === 'cloud') drawPuff(c, s * 0.44);
   else { c.translate(0, s * 0.46); drawTree(c, s * 0.92, s * 0.36); }
 }
+// ----- 터뜨리는 박: 색동 공처럼 생긴 운동회 박 -----
+const BAK_COLORS = ['#f58fb0', '#62b4e4', '#ffd75e', '#ffffff', '#b99be6'];
+const bakCache = {};
+function bakImage(r) {
+  if (bakCache[r]) return bakCache[r];
+  const p = bakCache[r] = document.createElement('canvas');
+  p.width = p.height = Math.ceil(r * 2 + 12);
+  const c = p.getContext('2d');
+  c.translate(p.width / 2, p.height / 2);
+  c.save();
+  circle(c, 0, 0, r); c.clip();
+  for (const [x, color] of [[-1, 0], [0, 1]]) { c.fillStyle = BAK_COLORS[color]; c.fillRect(x * r, -r, r, r * 2); }
+  for (const [k, left, right] of [[0.68, 2, 0], [0.26, 3, 3]]) for (const [side, color] of [[-1, left], [1, right]]) {
+    c.beginPath(); c.ellipse(0, 0, r * k, r, 0, -Math.PI / 2, Math.PI / 2, side < 0); c.closePath(); c.fillStyle = BAK_COLORS[color]; c.fill();
+  }
+  c.restore();
+  c.strokeStyle = C.ink; c.lineWidth = Math.max(2.5, r * 0.11);
+  circle(c, 0, 0, r); c.stroke();
+  c.lineWidth *= 0.55;
+  c.beginPath(); c.moveTo(0, -r); c.lineTo(0, r); c.stroke(); // 갈라지는 금
+  return p;
+}
+// 원점이 박 가운데. open 0 = 닫힘, 1 = 활짝. text = 펼쳐지는 천의 글자
+function drawBak(c, r, open, text) {
+  const pic = bakImage(r), half = pic.width / 2;
+  if (!open) {
+    // 아래로 늘어진 색 끈
+    c.lineCap = 'round';
+    for (const [dx, color] of [[-0.2, 0], [0.2, 1]]) {
+      c.beginPath(); c.moveTo(0, r); c.quadraticCurveTo(dx * r * 2.4, r * 1.3, dx * r, r * 1.62);
+      c.strokeStyle = C.ink; c.lineWidth = r * 0.24; c.stroke();
+      c.strokeStyle = BAK_COLORS[color]; c.lineWidth = r * 0.12; c.stroke();
+    }
+    c.lineCap = 'butt';
+    c.drawImage(pic, -half, -half);
+    return;
+  }
+  if (text) {
+    const size = r * 0.92, w = size * 1.45, h = (text.length * 1.08 + 0.5) * size * open;
+    c.fillStyle = '#ffffff'; c.strokeStyle = C.ink; c.lineWidth = 5; c.lineJoin = 'round';
+    c.beginPath(); c.rect(-w / 2, -r * 0.7, w, h); c.fill(); c.stroke();
+    c.fillStyle = BAK_COLORS[0]; c.fillRect(-w / 2 + 3, -r * 0.7 + h - 10, w - 6, 8);
+    if (open > 0.9) {
+      c.fillStyle = C.ink; c.font = `900 ${size}px system-ui, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+      [...text].forEach((ch, i) => c.fillText(ch, 0, -r * 0.7 + (i * 1.08 + 0.76) * size));
+    }
+  }
+  // 두 쪽이 꼭대기를 축으로 벌어진다
+  for (const side of [-1, 1]) {
+    c.save();
+    c.translate(0, -r); c.rotate(-side * open * 1.05); c.translate(0, r);
+    if (side < 0) c.drawImage(pic, 0, 0, half, pic.height, -half, -half, half, pic.height);
+    else c.drawImage(pic, half, 0, half, pic.height, 0, -half, half, pic.height);
+    c.restore();
+  }
+}
+// 색종이: 순서로만 정해서 늘 같은 모양으로 날린다. t = 터진 뒤 지난 시간(초)
+function drawConfetti(c, r, t) {
+  if (t >= BAK.seconds) return;
+  c.save();
+  c.globalAlpha = Math.min(1, (BAK.seconds - t) / 0.4);
+  for (let i = 0; i < BAK.confetti; i++) {
+    const a = -Math.PI * (0.08 + 0.84 * ((i * 5) % BAK.confetti) / BAK.confetti), v = r * (4.4 + (i % 4) * 1.1), slow = (1 - Math.exp(-2.4 * t)) / 2.4;
+    c.save();
+    c.translate(Math.cos(a) * v * slow + Math.sin(t * 6 + i) * 8, Math.sin(a) * v * 1.25 * slow + r * 2.6 * t * t);
+    c.rotate(t * (i % 2 ? 5 : -5) + i);
+    c.fillStyle = BAK_COLORS[i % 5]; c.strokeStyle = C.ink; c.lineWidth = 2;
+    c.beginPath(); c.rect(-9, -6, 18, 12); c.fill(); c.stroke();
+    c.restore();
+  }
+  c.restore();
+}
+// 박 여러 개를 나란히(스테이지 카드·결과 화면). got = 터뜨린 번호 모음
+function bakRow(className, count, got) {
+  const pic = el('canvas', className), c = pic.getContext('2d');
+  pic.width = count * 92; pic.height = 88;
+  pic.style.aspectRatio = pic.width + ' / 88';
+  for (let i = 0; i < count; i++) {
+    c.save(); c.translate(46 + i * 92, 38);
+    drawBak(c, 24, got.has(i) ? 1 : 0);
+    // 별과 헷갈리지 않게 색종이만 흩날린다
+    if (got.has(i)) [[-15, 6], [0, 0], [15, 8], [-6, 20], [9, 25], [-19, 28]].forEach(([x, y], n) => { c.save(); c.translate(x, y); c.rotate(n * 1.3); c.beginPath(); c.rect(-6, -4, 12, 8); c.fillStyle = BAK_COLORS[n % 3]; c.fill(); c.strokeStyle = C.ink; c.lineWidth = 2; c.stroke(); c.restore(); });
+    c.restore();
+  }
+  return pic;
+}
 // 다섯 꼭짓점 별
 function star5(c, x, y, r, fill) {
   c.beginPath();
@@ -2315,6 +2449,7 @@ function switchMode(mode) {
 function newSession() {
   game.storyTold = false; // 기기에 저장하지 않아서 다음 아이도 이야기를 듣는다
   game.talk = null;
+  game.bakGot = {};
   game.history = [];
   game.grid = null; game.buildRules = null; game.stageDef = null; game.autoLaunch = false;
   game.isRetry = false;
@@ -2520,6 +2655,7 @@ function startStage(id) {
   if (!game.storyTold) { game.storyTold = true; game.talk.unshift({ text: STORY.short }); }
   if (stage.pathHint) game.talk.push({ text: stage.pathHint });
   for (const k of stage.newParts) if (!game.tutSeen.has('part:' + k)) game.talk.push({ text: PARTS[k].intro, part: k });
+  if (stage.baks && !game.tutSeen.has('bak')) { game.tutSeen.add('bak'); game.talk.push({ text: BAK.hint }); }
   go('build');
 }
 function stageGoalText(stage) {
@@ -2559,6 +2695,7 @@ screens.stagePick = {
         road.forEach((o, i) => { rc.save(); rc.translate(150 + (i - (road.length - 1) / 2) * 98, 50); drawPathIcon(rc, o, 86); rc.restore(); });
         card.append(rp);
       }
+      if (st.baks) card.append(bakRow('sp-bak', st.baks.length, game.bakGot[st.id] || new Set()));
       if (!open) {
         const lock = el('span', 'stage-lock');
         lock.append(icon('lock'), el('span', '', T.locked));
@@ -2915,6 +3052,8 @@ screens.flight = {
     this.pieces = []; this.seat = null;
     this.path = (this.stage && this.stage.path) || [];
     this.touched = new Map(); // 닿은 요소 → 닿은 때
+    this.baks = (this.stage && this.stage.baks) || [];
+    this.bakAt = new Map(); // 터진 박 번호 → 터진 때
     this.boxOpen = false; this.boxAt = 0; this.prevPos = null;
     this.aim = { angle: K.startAngle, power: K.startPower, active: false, dragging: false, pull: 0, previewKey: '', preview: [], pointerId: null };
     this.aimStart = performance.now();
@@ -2927,7 +3066,7 @@ screens.flight = {
   onResume() { this.aimStart += performance.now() - this.pauseAt; this.pauseAt = 0; this.last = 0; },
 
   launch(angle, power, auto) {
-    this.st = startFlight(this.info, angle, power, this.path);
+    this.st = startFlight(this.info, angle, power, this.path, this.baks);
     this.phase = 'fly';
     this.flyFrom = performance.now() + (auto ? READY_MS : 0);
     this.last = 0;
@@ -3148,6 +3287,49 @@ screens.flight = {
       this.pops.push({ x: px(st.x) + 40, y: py(st.y) - 110, at: now, text: FLIGHT_TEXT[o.type] });
     }
   },
+  // 박이 터진 순간: 소리·글자·읽어주기. 결과 화면을 안 봐도 터뜨린 것은 남는다
+  touchBaks(now) {
+    for (const i of this.st.bakHits) {
+      if (this.bakAt.has(i)) continue;
+      this.bakAt.set(i, now);
+      (game.bakGot[this.stage.id] = game.bakGot[this.stage.id] || new Set()).add(i);
+      const b = this.baks[i];
+      sfx.play('bak');
+      speak(BAK.pop + ' ' + BAK.cheers[i % BAK.cheers.length] + '!');
+      this.pops.push({ x: px(b.x), y: py(b.y) < 220 ? py(b.y) + 160 : py(b.y) - 90, at: now, text: BAK.pop });
+    }
+  },
+  drawBaks(now) {
+    const r = Math.round(BAK.size * WORLD_SCALE);
+    this.baks.forEach((b, i) => {
+      const at = this.bakAt.get(i), t = at === undefined ? -1 : (now - at) / 1000, x = px(b.x), y = py(b.y);
+      if (b.pole) {
+        // 대나무 장대: 옆에 서서 가로대로 박을 매단다
+        const side = x + r + 16, top = y - r - 26;
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath(); ctx.moveTo(side, GROUND_Y + 6); ctx.lineTo(side, top); ctx.lineTo(x, top);
+        ctx.strokeStyle = C.ink; ctx.lineWidth = 16; ctx.stroke();
+        ctx.strokeStyle = C.bamboo; ctx.lineWidth = 8; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, y - r); ctx.strokeStyle = C.ink; ctx.lineWidth = 4; ctx.stroke();
+        ctx.lineCap = 'butt';
+      }
+      ctx.save();
+      ctx.translate(x, y);
+      if (t < 0) {
+        if (b.pole) { ctx.translate(0, -r); ctx.rotate(Math.sin(now / 420 + i) * 0.07); ctx.translate(0, r); }
+        else ctx.translate(0, Math.sin(now / 380 + i * 2) * 7);
+      }
+      const k = t < 0 ? 0 : Math.max(0.05, Math.min(1, t / 0.35));
+      drawBak(ctx, r, k, BAK.cheers[i % BAK.cheers.length]);
+      ctx.restore();
+    });
+  },
+  drawBakConfetti(now) {
+    for (const [i, at] of this.bakAt) {
+      const b = this.baks[i];
+      ctx.save(); ctx.translate(px(b.x), py(b.y)); drawConfetti(ctx, BAK.size * WORLD_SCALE, (now - at) / 1000); ctx.restore();
+    }
+  },
   // 하늘의 별 상자: 지나가면 열리고 반짝
   drawBox(now) {
     const box = this.stage && this.stage.box;
@@ -3280,7 +3462,7 @@ screens.flight = {
   draw(now) {
     if (game.tut && this.pauseAt) now = this.pauseAt;
     drawBg();
-    if (this.phase === 'aim') { this.drawPath(now, false); this.drawPath(now, true); this.drawBox(now); this.drawAim(now); this.drawReadout(0); return; }
+    if (this.phase === 'aim') { this.drawPath(now, false); this.drawPath(now, true); this.drawBaks(now); this.drawBox(now); this.drawAim(now); this.drawReadout(0); return; }
     this.advance(now);
     const st = this.st;
     if (now < this.flyFrom) {
@@ -3289,8 +3471,10 @@ screens.flight = {
       ctx.fillText(TEXT.go, 960, 280);
     }
     this.touchPath(now);
+    this.touchBaks(now);
     this.drawPath(now, false);
     this.drawTrail();
+    this.drawBaks(now);
     this.drawBox(now);
     let y = py(st.y), pitch = st.theta;
     if (this.landedAt) {
@@ -3304,6 +3488,7 @@ screens.flight = {
     });
     this.drawPath(now, true);
     if (this.landedAt) { this.drawLanding(now - this.landedAt); this.drawPieces(now - this.landedAt); }
+    this.drawBakConfetti(now);
     this.drawTaps(now);
     this.drawReadout(st.x);
     if (this.landedAt) this.drawLaugh(now - this.landedAt);
@@ -3440,6 +3625,16 @@ screens.result = {
       row.append(cell);
     });
     panel.append(row);
+    // 별과 따로: 이번 판에 터뜨린 박
+    const baks = st.baks || [], hits = new Set(fl.bakHits || []), more = [];
+    if (baks.length) {
+      const extra = el('div', 'extra-row'), cell = el('div', 'extra-cell');
+      cell.append(bakRow('extra-pic', baks.length, hits), el('span', '', BAK.result.replace('{n}', hits.size).replace('{all}', baks.length)));
+      extra.append(cell);
+      panel.append(extra);
+      if (hits.size) more.push(BAK.read.replace('{n}', hits.size));
+    }
+    const allBaks = hits.size > 0 && (game.bakGot[st.id] || hits).size === baks.length;
     ui.append(panel);
 
     const bubble = el('div', 'bubble challenge-bubble' + (out.ok ? ' ok' : ''));
@@ -3447,6 +3642,8 @@ screens.result = {
     if (saved.merged.every(Boolean) && saved.fresh.some(Boolean)) bubble.append(el('p', 'cheer', T.allStars));
     else if (opened) bubble.append(el('p', 'cheer', T.opened));
     else if (saved.fresh.some(Boolean)) bubble.append(el('p', 'cheer', T.newStar));
+    else if (allBaks) { bubble.append(el('p', 'cheer', BAK.all)); more.length = 0; }
+    if (more.length) bubble.dataset.more = more.join(' ');
     ui.append(bubble);
     this.addControlLine(fl);
     ui.append(button('primary c-retry', T.rebuild, () => { game.isRetry = true; go('build'); }, 'retry'));
