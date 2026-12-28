@@ -2700,6 +2700,7 @@ screens.flight = {
     this.boxOpen = false; this.boxAt = 0; this.prevPos = null;
     this.aim = { angle: K.startAngle, power: K.startPower, active: false, dragging: false, pull: 0, previewKey: '', preview: [], pointerId: null };
     this.aimStart = performance.now();
+    ui.append(button('rebuild-btn', FLIGHT_TEXT.rebuild, () => this.rebuild(), 'retry'));
     if (game.autoLaunch) { this.launch(CRAFT_FLIGHT.autoAngle, 1, true); return; }
     this.phase = 'aim';
     showTutorial('pull', px(0) - 120, py(CRAFT_FLIGHT.launchHeight) + 40);
@@ -2733,6 +2734,22 @@ screens.flight = {
       if (!auto) showTutorial('bellows', 1660, 860);
     }
     if (I.rotor > 0 && !I.thrust) showTutorial('rotor', 960, 420);
+  },
+  // 비행을 멈추고 직전 조립 그대로 조립 화면으로 돌아간다
+  rebuild() {
+    if (this.aim.dragging) return; // 당기는 중에 다른 손가락이 닿은 것은 무시
+    this.keepEarned();
+    game.isRetry = true;
+    go('build');
+  },
+  // 결과 화면을 보지 않고 돌아가도 이미 얻은 별과 열린 단계는 남긴다
+  keepEarned() {
+    const r = this.result;
+    if (r) saveTop(r, game.mode);
+    if (this.stage) {
+      const stars = r ? stageOutcome(this.stage, this.info, r, this.rules).stars : this.stage.stars.map(c => c.type === 'box' && this.boxOpen);
+      if (stars.some(Boolean)) saveStageStars(this.stage.id, stars);
+    } else if (r && game.mode === 'challenge' && isChallengeSuccess(r, currentStage())) unlockNext(currentStage().id);
   },
   stopBlow() { this.blowHeld = false; this.blowId = null; if (this.blowBtn) this.blowBtn.classList.remove('on'); },
 

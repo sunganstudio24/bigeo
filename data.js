@@ -85,6 +85,7 @@ const FLIGHT_TEXT = {
   bellowsHint: '풀무를 꾹 눌러!',
   rotorHint: '화면을 톡톡!',
   starBox: '별 상자!',
+  rebuild: '다시 만들기', // 조준·비행 중에 늘 보이는 버튼
 };
 
 // 부품 제한이 없을 때 '아요 추천' 조립(오른쪽이 앞, 글자는 PARTS의 code, . = 빈칸)
