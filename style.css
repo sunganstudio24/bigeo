@@ -597,7 +597,8 @@ html, body {
   font-size: 32px;
   font-weight: 800;
 }
-@media (max-aspect-ratio: 1/1) {
+/* 손으로 돌릴 수 있는 터치 기기를 세워 들었을 때만. 컴퓨터는 창 모양과 상관없이 게임을 그대로 보여 준다 */
+@media (max-aspect-ratio: 4/5) and (pointer: coarse) {
   #rotate-hint { display: flex; }
 }
 
