@@ -961,8 +961,8 @@ Object.assign(RIDE_SCREENS.ride, {
     }
     const A = rideAyo(this.ride), b = rideAyoBody(this.ride), sp = Math.hypot(b.vx, b.vy), f = clamp(sp / K.fastAt, 0, 1);
     // 높이 날수록 아래쪽(강, 내릴 곳)이 더 보이게
-    const w = st.water, floor = w && A.x > w[0] && A.x < w[1] ? w[2] : this.G.heightAt(A.x), up = clamp((A.y - floor - 3) / 9, 0, 1);
-    return { x: A.x + clamp(b.vx * K.ahead, -4, 5) + 1.4, y: A.y + clamp(b.vy * 0.16, -2.2, 1), z: (K.slow + (K.fast - K.slow) * f) * (1 - 0.14 * up), cy: 560 - 190 * up };
+    const w = st.water, over = w && A.x > w[0] && A.x < w[1], floor = over ? w[2] : this.G.heightAt(A.x), up = clamp((A.y - floor - 3) / 9, 0, 1);
+    return { x: A.x + clamp(b.vx * K.ahead, -4, 5) + 1.4, y: A.y + clamp(b.vy * 0.16, -2.2, 1), z: (K.slow + (K.fast - K.slow) * f) * (1 - (over ? 0.24 : 0.1) * up), cy: 560 - (over ? 230 : 160) * up };
   },
   snap() { Object.assign(this.cam, this.target(performance.now())); },
   moveCam(now, dt) {
@@ -970,7 +970,7 @@ Object.assign(RIDE_SCREENS.ride, {
     const k = 1 - Math.exp(-quick * dt), kz = 1 - Math.exp(-(this.phase === 'run' ? 1.8 : quick) * dt);
     c.x += (t.x - c.x) * k; c.y += (t.y - c.y) * (1 - Math.exp(-(quick * 0.8) * dt)); c.z += (t.z - c.z) * kz; c.cy += (t.cy - c.cy) * k;
     const G = this.G, half = W / 2 / c.z;
-    c.x = clamp(c.x, G.x0 + half * 0.55, G.x1 - half * 0.72);
+    c.x = clamp(c.x, G.x0 + half, G.x1 - half);
   },
 
   draw(now) {
