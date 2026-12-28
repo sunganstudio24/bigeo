@@ -244,6 +244,29 @@ function craftFeedbackKey(info, s, allowed) {
   return 'glide';
 }
 
+// 세게 내려앉았을 때 튕겨 나갈 부품 목록(연출용, 늘 같은 결과). 남은 부품은 조종석에 이어져 있다
+function breakPlan(grid, st) {
+  const B = BREAK, hit = -st.vy, out = [];
+  if (!B.show || st.endedBy !== 'ground' || hit < B.fromSpeed) return out;
+  const n = Math.min(B.maxPieces, 1 + Math.floor((hit - B.fromSpeed) / B.stepSpeed)), left = copyGrid(grid);
+  while (out.length < n) {
+    let best = null;
+    for (let r = 0; r < GRID.rows; r++) for (let c = 0; c < GRID.cols; c++) {
+      const key = left[r][c];
+      if (!key || key === 'cockpit') continue;
+      left[r][c] = null;
+      const joined = analyzeCraft(left).valid;
+      left[r][c] = key;
+      const rank = B.order.indexOf(key);
+      if (joined && (!best || rank < best.rank)) best = { r, c, key, rank };
+    }
+    if (!best) break;
+    left[best.r][best.c] = null;
+    out.push({ r: best.r, c: best.c, key: best.key });
+  }
+  return out;
+}
+
 // 자동 조작으로 끝까지 날린다(검사용): 풀무는 처음부터 다 쓰고, 회전날개는 tapEvery초마다 두드림
 function simulateCraft(grid, opt = {}) {
   const info = analyzeCraft(grid);
@@ -278,15 +301,16 @@ function boxPassed(box, samples) {
 // 성공 여부와 별 3개
 function stageOutcome(stage, info, s, rules) {
   const g = stage.goal;
-  const ok = !s.crashed && (g.type === 'height' ? s.maxHeight >= g.value : s.distance >= g.value);
+  // 부서지며 내려앉아도 목표에 닿았으면 성공
+  const ok = g.type === 'height' ? s.maxHeight >= g.value : s.distance >= g.value;
   const parts = info.partCount - (rules ? rules.locked.length : 0);
   const passed = boxPassed(stage.box, s.samples);
   const stars = stage.stars.map(c => {
     if (c.type === 'goal') return ok;
     if (c.type === 'maxParts') return ok && parts <= c.value;
     if (c.type === 'box') return passed;
-    if (c.type === 'distance') return !s.crashed && s.distance >= c.value;
-    if (c.type === 'height') return !s.crashed && s.maxHeight >= c.value;
+    if (c.type === 'distance') return s.distance >= c.value;
+    if (c.type === 'height') return s.maxHeight >= c.value;
     return false;
   });
   return { ok, stars, passed, parts };
@@ -473,6 +497,38 @@ function runAllCombos() {
   if (problems.length) console.warn('문제 ' + problems.length + '건:\n' + problems.join('\n'));
   else console.log(`대표 조립 ${rows.length}종 검사 통과`);
   return { rows, styles, problems };
+}
+
+// 부서짐 검사 — 브라우저 콘솔에서 runBreakTest() 실행
+// 살살 내려앉으면 멀쩡하고, 세게 내려앉으면 부서지고, 거리·별에는 영향이 없는지 확인한다
+function runBreakTest() {
+  const rows = [], problems = [];
+  const all = { ...TEST_CRAFTS };
+  for (const s of STAGES) all['추천 ' + s.id] = gridToRows(fitGrid(gridFromRows(s.recommend), rulesFromStage(s)));
+  for (const [name, rowsG] of Object.entries(all)) {
+    for (const angle of [CONTROL.minAngle, 25, CONTROL.maxAngle]) {
+      const g = gridFromRows(rowsG), before = gridToRows(g).join('/'), r = simulateCraft(g, { angle });
+      const sum = JSON.stringify(flightSummary(r.st)), plan = breakPlan(g, r.st), hit = -r.st.vy;
+      if (gridToRows(g).join('/') !== before || JSON.stringify(flightSummary(r.st)) !== sum) problems.push(`${name}: 부서짐이 조립이나 비행 결과를 바꿈`);
+      if (JSON.stringify(plan) !== JSON.stringify(breakPlan(g, r.st))) problems.push(`${name}: 매번 다르게 부서짐`);
+      if (hit < BREAK.fromSpeed && plan.length) problems.push(`${name}: 살살 내려앉았는데 부서짐`);
+      if (hit >= BREAK.fromSpeed && r.endedBy === 'ground' && r.info.partCount && !plan.length) problems.push(`${name}: 세게 내려앉았는데 멀쩡함`);
+      if (plan.length > BREAK.maxPieces) problems.push(`${name}: 조각이 너무 많음`);
+      if (plan.some(p => p.key === 'cockpit')) problems.push(`${name}: 조종석이 떨어져 나감`);
+      const left = copyGrid(g);
+      plan.forEach(p => { left[p.r][p.c] = null; });
+      if (!analyzeCraft(left).valid) problems.push(`${name}: 남은 부품이 공중에 떠 있음`);
+      if (name.startsWith('추천') && angle === 25 && plan.length) problems.push(`${name}: 아요 추천이 부서짐`);
+      if (angle === 25) rows.push({ 조립: name, '내려앉는 빠르기': +hit.toFixed(1), '떨어진 부품': plan.map(p => PARTS[p.key].name).join(', ') || '없음' });
+    }
+  }
+  const s1 = STAGES[0], fake = { crashed: true, distance: s1.goal.value, maxHeight: 45, samples: [] };
+  if (!stageOutcome(s1, analyzeCraft(gridFromRows(s1.recommend)), fake, rulesFromStage(s1)).ok) problems.push('부서지면 목표에 닿아도 실패함');
+  if (!isChallengeSuccess({ crashed: true, distance: CHALLENGE_LEVELS[0].goal }, CHALLENGE_LEVELS[0])) problems.push('도전 모드: 부서지면 목표에 닿아도 실패함');
+  console.table(rows);
+  if (problems.length) console.warn('문제 ' + problems.length + '건:\n' + problems.join('\n'));
+  else console.log('부서짐 검사 통과');
+  return { rows, problems };
 }
 
 function gradeOf(distance, crashed) {
@@ -736,7 +792,7 @@ function speedScaleOf(bag) {
   return Math.max(CHALLENGE.minSpeedScale, 1 - CHALLENGE.heavySlowEach * heavy);
 }
 
-function isChallengeSuccess(flight, level) { return !flight.crashed && flight.distance >= level.goal; }
+function isChallengeSuccess(flight, level) { return flight.distance >= level.goal; } // 부서져도 닿으면 성공
 
 // 도전 모드 실패 시 한 마디: 위에서 먼저 맞는 것 하나. 해당 없으면 null(FEEDBACK만 사용)
 function challengeFeedbackKey(parts) {
@@ -1163,6 +1219,7 @@ const sfx = {
     else if (name === 'found') { T(660, 0.1, 'sine', 0.2); T(880, 0.14, 'sine', 0.2, 0.08); }
     else if (name === 'good') { T(660, 0.1, 'sine', 0.2); T(880, 0.1, 'sine', 0.2, 0.08); T(1320, 0.2, 'sine', 0.18, 0.16); }
     else if (name === 'empty') T(240, 0.18, 'triangle', 0.15, 0, 160);
+    else if (name === 'break') [520, 390, 620, 460].forEach((f, i) => T(f, 0.07, 'triangle', 0.22, i * 0.07)); // 나무토막이 달그락
     else if (name === 'laugh') [660, 780, 720, 880].forEach((f, i) => T(f, 0.11, 'triangle', 0.18, i * 0.13, f * 1.25));
     else if (name === 'tick') T(1100, 0.04, 'square', 0.07);
     else if (name === 'drum') { T(130, 0.22, 'sine', 0.4, 0, 70); T(90, 0.12, 'triangle', 0.25); }
@@ -1536,8 +1593,8 @@ function drawPart(c, key, s, opt = {}) {
   c.scale(k, k);
   c.lineJoin = 'round';
   if (key === 'cockpit') {
-    // 아요가 앉은 나무 조종석
-    if (images.ayo) {
+    // 아요가 앉은 나무 조종석(empty면 아요가 내린 빈자리)
+    if (opt.empty) { /* 빈자리 */ } else if (images.ayo) {
       const img = images.ayo, h = 92, w = img.width * h / img.height, srcH = img.height * 0.62;
       c.drawImage(img, 0, 0, img.width, srcH, 2 - w / 2, 4 - srcH * h / img.height, w, srcH * h / img.height);
     } else { c.save(); c.translate(2, -20); drawAyoShape(c, 22); c.restore(); }
@@ -2707,7 +2764,8 @@ screens.flight = {
     this.blowHeld = false; this.blowId = null; this.blowKey = false;
     this.acc = 0; this.last = 0; this.landedAt = 0; this.spinA = 0; this.pops = [];
     this.pauseAt = 0;
-    this.laughing = false; this.laughShown = false;
+    this.laughing = false; this.laughShown = false; this.goalOk = false;
+    this.pieces = []; this.seat = null;
     this.boxOpen = false; this.boxAt = 0; this.prevPos = null;
     this.aim = { angle: K.startAngle, power: K.startPower, active: false, dragging: false, pull: 0, previewKey: '', preview: [], pointerId: null };
     this.aimStart = performance.now();
@@ -2956,9 +3014,11 @@ screens.flight = {
       this.result.parts = this.info.partCount;
       this.result.combo = gridToRows(this.grid).join('/') + '@' + this.result.distance;
       this.stopBlow();
-      if (this.blowBtn) this.blowBtn.disabled = true;
-      this.laughing = AYO_LAUGH.show && !this.reachedGoal();
-      sfx.play(this.result.inRiver ? 'splash' : 'empty');
+      if (this.blowBtn) { this.blowBtn.disabled = true; this.blowBtn.hidden = true; } // 내려앉는 장면을 가리지 않게
+      this.goalOk = this.reachedGoal();
+      this.breakApart();
+      this.laughing = AYO_LAUGH.show && (!this.goalOk || this.pieces.length > 0);
+      sfx.play(this.result.inRiver ? 'splash' : this.pieces.length ? 'break' : 'empty');
     }
   },
   // 이번 비행이 목표를 이뤘나(목표가 없으면 추락만 아니면 됨)
@@ -2968,17 +3028,65 @@ screens.flight = {
     if (game.mode === 'challenge') return isChallengeSuccess(r, currentStage());
     return !r.crashed;
   },
-  // 못 미쳐도 아요가 통통 뛰며 웃는다
+  // 화면에서 칸 (r, c)의 위치
+  cellPos(r, c, pitch) {
+    const dx = (cellX(c) - this.info.xcg) * FLY_CELL, dy = (this.info.ycg - cellY(r)) * FLY_CELL, a = -pitch * DEG;
+    return { x: px(this.st.x) + dx * Math.cos(a) - dy * Math.sin(a), y: py(this.st.y) + dx * Math.sin(a) + dy * Math.cos(a) };
+  },
+  // 세게 내려앉았으면 부품을 떼어 내고 튕겨 나갈 길을 정한다(순서로만 정해서 늘 같다)
+  breakApart() {
+    this.pieces = breakPlan(this.grid, this.st).map((p, i) => {
+      this.grid[p.r][p.c] = null;
+      const from = this.cellPos(p.r, p.c, this.st.theta), side = i % 2 ? -1 : 1;
+      return { key: p.key, x: from.x, y: from.y, vx: side * (130 + i * 45), vy: -(430 + (i % 3) * 90), turn: side * (4 + i) };
+    });
+  },
+  // 조각: 두 번 통통 튀고 멈춘다. 강에서는 물에 둥둥 뜬다
+  drawPieces(age) {
+    const t = age / 1000, G = 1700, wet = this.result.inRiver;
+    for (const p of this.pieces) {
+      const floor = Math.max(p.y, wet ? GROUND_Y + 16 : py(terrainAt(this.st.x)) - FLY_CELL * 0.4);
+      let left = t, y = p.y, vy = p.vy, moved = 0, rest = true;
+      for (let hop = 0; hop < (wet ? 1 : 3); hop++) {
+        const T = (-vy + Math.sqrt(vy * vy + 2 * G * (floor - y))) / G; // 바닥에 닿을 때까지
+        if (left < T) { y += vy * left + G * left * left / 2; moved += left; rest = false; break; }
+        left -= T; moved += T; y = floor; vy = -(vy + G * T) * 0.4;
+      }
+      if (rest) y = floor + (wet ? Math.sin(t * 4 + p.turn) * 5 : 0);
+      ctx.save();
+      ctx.translate(clamp(p.x + p.vx * moved, 40, W - 40), y);
+      ctx.rotate(p.turn * moved);
+      drawPart(ctx, p.key, FLY_CELL, { spin: moved * 8, roll: moved * 8 });
+      ctx.restore();
+    }
+  },
+  seatPos() {
+    for (let r = 0; r < GRID.rows; r++) for (let c = 0; c < GRID.cols; c++) if (this.grid[r][c] === 'cockpit') return this.cellPos(r, c, 0);
+    return { x: px(this.st.x), y: py(this.st.y) };
+  },
+  // 못 미쳐도 아요가 통통 뛰며 웃는다. 부서졌으면 조종석에서 데굴데굴 굴러 나온다
   drawLaugh(age) {
-    const L = AYO_LAUGH, t = age / 1000 - L.delay;
-    if (!this.laughing || t < 0) return;
+    const L = AYO_LAUGH, broken = this.pieces.length > 0, x = 800, foot = 640;
+    if (!this.laughing) return;
+    if (broken && age < BREAK.rollSeconds * 1000) {
+      const k = age / 1000 / BREAK.rollSeconds, seat = this.seat || (this.seat = this.seatPos());
+      const h = FLY_CELL * 0.92 + (L.size - FLY_CELL * 0.92) * k * k;
+      ctx.save();
+      ctx.translate(seat.x + (x - seat.x) * k, seat.y + (foot - L.size / 2 - seat.y) * k - Math.sin(k * Math.PI) * 120);
+      ctx.rotate((x < seat.x ? -1 : 1) * k * Math.PI * 4);
+      drawAyo(ctx, 0, 0, h);
+      ctx.restore();
+      return;
+    }
+    const t = age / 1000 - (broken ? BREAK.rollSeconds : L.delay);
+    if (t < 0) return;
     if (!this.laughShown) {
       this.laughShown = true;
       sfx.play('laugh');
       const r = this.result;
-      ui.append(el('div', 'bubble ayo-bubble', r.inRiver ? L.river : r.crashed ? L.crash : L.land));
+      ui.append(el('div', 'bubble ayo-bubble', this.goalOk ? L.arrived : r.inRiver ? L.river : r.crashed ? L.crash : L.land));
     }
-    const pop = Math.min(1, t / 0.2), hop = Math.abs(Math.sin(t * 9)), x = 800, foot = 640;
+    const pop = broken ? 1 : Math.min(1, t / 0.2), hop = Math.abs(Math.sin(t * 9));
     ctx.save();
     ctx.translate(x, foot - hop * 34);
     ctx.rotate(Math.sin(t * 9) * 0.09);
@@ -3010,12 +3118,13 @@ screens.flight = {
     }
     drawCraft(ctx, this.grid, px(st.x), y, FLY_CELL, pitch, {
       info: this.info, spin: this.spinA, blow: st.blowing, blowT: now / 250, wave: now / 160, roll: -st.x / 3,
+      empty: this.laughing && this.pieces.length > 0,
     });
-    if (this.landedAt) this.drawLanding(now - this.landedAt);
+    if (this.landedAt) { this.drawLanding(now - this.landedAt); this.drawPieces(now - this.landedAt); }
     this.drawTaps(now);
     this.drawReadout(st.x);
     if (this.landedAt) this.drawLaugh(now - this.landedAt);
-    if (this.landedAt && now - this.landedAt > (this.laughing ? AYO_LAUGH.seconds * 1000 : LAND_MS)) {
+    if (this.landedAt && now - this.landedAt > (this.laughing && !this.goalOk ? AYO_LAUGH.seconds * 1000 : LAND_MS)) {
       game.flight = this.result;
       go('result');
     }

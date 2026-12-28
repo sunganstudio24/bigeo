@@ -93,6 +93,16 @@ const FLIGHT_TEXT = {
   rebuild: '다시 만들기', // 조준·비행 중에 늘 보이는 버튼
 };
 
+// 세게 내려앉으면 부품이 통통 튕겨 나가는 연출(비행 거리와 별에는 영향 없음). 바꾼 뒤에는 runBreakTest()로 확인
+const BREAK = {
+  show: true,        // false면 부서지지 않음
+  fromSpeed: 9,      // 이보다 천천히 내려앉으면 멀쩡함(잘 난 비거는 보통 3~8)
+  stepSpeed: 3,      // 이만큼 더 빨라질 때마다 부품 하나가 더 떨어짐
+  maxPieces: 5,      // 튕겨 나가는 부품 최대 개수(저사양 태블릿용)
+  order: ['tail', 'wheel', 'wing', 'rotor', 'bellows', 'frame', 'weight'], // 먼저 떨어지는 순서
+  rollSeconds: 0.6,  // 아요가 데굴데굴 굴러 나오는 시간(초)
+};
+
 // 목표에 못 미치고 내려왔을 때 아요가 웃는 짧은 반응(실패해도 즐겁게)
 const AYO_LAUGH = {
   show: true,      // false면 나오지 않음
@@ -103,6 +113,7 @@ const AYO_LAUGH = {
   crash: '하하, 데굴데굴 굴렀어!',
   river: '하하, 물이 시원해!',
   land: '하하, 재미있다! 또 날자!',
+  arrived: '하하, 도착!', // 부서졌지만 목표에 닿았을 때
 };
 
 // 부품 제한이 없을 때 '아요 추천' 조립(오른쪽이 앞, 글자는 PARTS의 code, . = 빈칸)
