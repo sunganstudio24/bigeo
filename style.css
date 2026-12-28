@@ -739,6 +739,44 @@ html, body {
 .star-text { font-size: 1.15rem; white-space: nowrap; letter-spacing: -0.03em; font-weight: 800; text-align: center; line-height: 1.2; }
 .sp-card .stage-lock span { display: none; }
 
+/* ----- 타고 가기 ----- */
+.ride-row { height: 19rem; grid-template-columns: repeat(3, 1fr); gap: 0.8rem; }
+.ride-card { padding: 0.8rem 0.6rem; gap: 0.6rem; justify-content: flex-start; }
+.ride-map { width: 100%; border: 0.12rem solid var(--ink); border-radius: 0.8rem; }
+.ride-name { display: flex; align-items: center; gap: 0.5rem; font-size: 1.6rem; font-weight: 900; white-space: nowrap; }
+.ride-card .stage-lock span { display: none; }
+.ride-pick-bubble { left: 6.4rem; top: 23.2rem; width: 27rem; min-height: 3rem; font-size: 1.4rem; }
+.btn.ride-old { right: 1rem; top: 23.1rem; width: 12.4rem; min-height: 3.2rem; font-size: 1.35rem; }
+.ride-bubble { left: 12.2rem; top: 0.6rem; width: 25.2rem; min-height: 3.2rem; font-size: 1.35rem; line-height: 1.3; padding: 0.3rem 0.9rem; cursor: pointer; }
+.ride-tray { top: 20.4rem; left: 9.3rem; right: 10.5rem; transform: none; width: auto; justify-content: center; gap: 0.2rem; }
+.ride-tray .tray-item { width: 4.5rem; min-width: 0; }
+.ride-tray .tray-item .name { font-size: 0.86rem; white-space: nowrap; }
+.ride-result .star-text { margin-top: 0.45rem; }
+.btn.ride-clear { left: 0.8rem; top: 21.2rem; width: 8.2rem; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
+.btn.ride-rec { left: 0.8rem; top: 17.2rem; width: 8.2rem; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
+.btn.ride-go { right: 0.8rem; top: 19rem; width: 9.4rem; min-height: 6.6rem; border-radius: 2rem; font-size: 1.9rem; flex-direction: column; padding: 0.2rem; }
+.btn.ride-go svg { width: 1.7em; height: 1.7em; margin: 0; }
+.btn.ride-again { top: 0.6rem; width: 9.6rem; min-height: 3.2rem; font-size: 1.2rem; }
+.btn.pulse { background: var(--orange); animation: ride-pulse 0.6s ease-in-out infinite alternate; }
+@keyframes ride-pulse { to { transform: scale(1.08); } }
+.ride-btns { position: absolute; left: 1rem; bottom: 0.9rem; display: flex; gap: 1.2rem; pointer-events: none; }
+.ride-btn {
+  --g: 100%;
+  position: relative; width: 6.6rem; height: 6.6rem; pointer-events: auto; touch-action: none; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; font: inherit; color: var(--ink);
+  border: 0.15rem solid var(--ink); border-radius: 50%;
+  background: radial-gradient(circle, var(--paper) 0 62%, transparent 63%), conic-gradient(#8cc859 var(--g), #d9d3c4 0);
+}
+.ride-btn canvas { width: 3.3rem; height: 3.3rem; pointer-events: none; }
+.ride-btn span { font-size: 1.05rem; font-weight: 900; line-height: 1; pointer-events: none; white-space: nowrap; }
+.ride-btn.on { background: radial-gradient(circle, #ffc983 0 62%, transparent 63%), conic-gradient(#f28c38 var(--g), #d9d3c4 0); transform: scale(1.07); }
+.ride-btn.gone { opacity: 0.35; }
+.ride-result { left: 11.4rem; top: 2.2rem; width: 25.2rem; padding: 0.6rem 0.9rem; }
+.ride-result h2 { font-size: 2rem; font-weight: 900; text-align: center; line-height: 1.2; }
+.ride-fact { left: 10.6rem; top: 15.8rem; width: 32rem; min-height: 4.2rem; font-size: 1.4rem; flex-direction: column; align-items: flex-start; justify-content: center; }
+.ride-fact .cheer { font-size: 1.2rem; color: var(--orange-deep); font-weight: 800; }
+.ride-note { background: rgba(255, 249, 236, 0.9); border-radius: 0.8rem; padding: 0.1rem 0.5rem; }
+
 /* 도전 모드 가방 8칸 */
 .bag-slot { width: 3.9rem; }
 .bag-slot span { font-size: 1.05rem; white-space: nowrap; }

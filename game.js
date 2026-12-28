@@ -2493,14 +2493,16 @@ function button(className, text, onTap, iconName) {
 // 3. 화면별 함수
 // =============================================================
 const screens = {};
+Object.assign(screens, RIDE_SCREENS); // 타고 가기(ride.js)
 
 function go(name, arg) {
+  if (screens[game.screen] && screens[game.screen].leave) screens[game.screen].leave();
   game.screen = name;
   game.tut = null;
   lastSpoken = '';
   ui.replaceChildren();
   // 비행 화면에서는 터치 끌기가 스크롤로 끊기지 않게 한다
-  document.getElementById('stage').classList.toggle('flying', name === 'flight' || name === 'build');
+  document.getElementById('stage').classList.toggle('flying', name === 'flight' || name === 'build' || name === 'ride');
   ui.className = '';
   screens[name].enter(arg);
   if (name !== 'title' && game.screen === name) ui.append(homeButton());
@@ -2535,7 +2537,7 @@ function switchMode(mode) {
   if (mode === 'challenge') { startChallenge(); return; }
   game.grid = null; game.buildRules = null; game.stageDef = null; game.autoLaunch = false;
   game.isRetry = false;
-  go('stagePick');
+  go('ridePick');
 }
 
 // 새 손님을 위해 판 기록과 선택을 비운다
@@ -2543,6 +2545,7 @@ function newSession() {
   game.storyTold = false; // 기기에 저장하지 않아서 다음 아이도 이야기를 듣는다
   game.talk = null;
   game.bakGot = {};
+  game.rideGrids = {}; game.rideSeen = new Set(); game.storyBack = null;
   game.history = [];
   game.grid = null; game.buildRules = null; game.stageDef = null; game.autoLaunch = false;
   game.isRetry = false;
@@ -2614,10 +2617,9 @@ screens.title = {
 
     ui.append(el('div', 'bubble title-bubble', game.goodbye ? TEXT.titleBye : TEXT.titleHello));
     ui.append(this.toggleRow());
-    ui.append(twoLineButton('primary start-btn start-easy', TEXT.startEasy, TEXT.startEasySub, () => {
+    ui.append(twoLineButton('primary start-btn start-easy', TEXT.startEasy, RIDE_TEXT.startSub, () => {
       game.goodbye = false;
-      game.mode = 'easy';
-      go('stagePick'); // 이야기는 조립 화면에서 하모가 짧게 들려준다
+      go('ridePick'); // 이야기는 조립할 때 하모가 짧게 들려준다
     }, 'plane'));
     ui.append(twoLineButton('start-btn start-hard', TEXT.startChallenge, TEXT.startChallengeSub, startChallenge, 'star'));
     const n = loadRecords().length;
@@ -2653,6 +2655,7 @@ screens.title = {
       progress.unlocked = 1; progress.fixed = null; progress.allStages = false; saveSaved(PROGRESS_KEY, progress);
       try { localStorage.removeItem(STAR_KEY); } catch (e) { /* 무시 */ }
       memoryStars = {};
+      rideClearStars();
       try { localStorage.removeItem(RECORD_KEY); } catch (e) { /* 무시 */ }
       memoryRecords = [];
       go('title');
@@ -2729,7 +2732,7 @@ function storyDialog(scr, lines, lastLabel, onDone) {
 function drawStoryHamo(lines, line) { drawHamo(ctx, lines[line].hamo, 245, 790, 440, 500); }
 
 screens.story = {
-  enter() { storyDialog(this, STORY.lines, TEXT.storyNext, () => go('stagePick')); },
+  enter() { storyDialog(this, STORY.lines, TEXT.storyNext, () => go(game.storyBack || 'stagePick')); },
   draw() { drawBg(); drawStoryHamo(STORY.lines, this.line); },
 };
 
@@ -2764,7 +2767,7 @@ screens.stagePick = {
     setBg('paper');
     const T = STAGE_MODE_TEXT, all = loadStars();
     ui.append(el('h2', 'abs stages-title', T.pickTitle));
-    ui.append(button('story-again', STORY.again, () => { game.storyTold = true; go('story'); }, 'book'));
+    ui.append(button('story-again', STORY.again, () => { game.storyTold = true; game.storyBack = null; go('story'); }, 'book'));
     const row = el('div', 'stage-row sp-row');
     for (const st of STAGES) {
       const open = stageUnlocked(st.id);
@@ -3887,7 +3890,7 @@ screens.place = {
     if (game.mode === 'challenge') {
       ui.append(button('primary quiz-again', CHALLENGE_STORY.retryFull, () => go('collect'), 'retry'));
     } else {
-      ui.append(button('primary quiz-again', TEXT.flyAgain, () => { game.isRetry = true; go('build'); }, 'retry'));
+      ui.append(button('primary quiz-again', TEXT.flyAgain, () => { if (game.mode === 'ride') { go('ride'); return; } game.isRetry = true; go('build'); }, 'retry'));
     }
   },
   draw() {
