@@ -557,7 +557,7 @@ function runRideKids(count = 300, only) {
 function runRideTest(count = 300) {
   const problems = [], lines = [], sum = r => [r.won, r.step, rideAyo(r).x, rideAyo(r).y, r.lost, r.box].join('/');
   const bad = r => r.bodies.some(b => ![b.x, b.y, b.a, b.vx, b.vy, b.w].every(Number.isFinite) || Math.abs(b.y) > 200);
-  [...RIDE_STAGES].forEach((st, i) => {
+  [...RIDE_STAGES, RIDE_PLAY].forEach((st, i) => {
     const T = RIDE_TESTS[i] || { plans: [[]], others: [], startWins: true }, name = st.free ? '놀이터 ' : st.id + '단계 ';
     for (const rows of [st.start, st.recommend, ...T.others.map(o => o[0])]) for (const key of PART_ORDER) if (rideUsed(rideGrid(rows), key) > (st.parts[key] || 0)) problems.push(name + rows.join('/') + ' 부품 수 넘침: ' + key);
     const runs = T.plans.map(p => simulateRide(st, rideGrid(st.recommend), p)), won = runs.filter(r => r.won).length;
@@ -798,7 +798,7 @@ RIDE_SCREENS.ridePick = {
     const all = rideLoadStars(), row = el('div', 'stage-row ride-row');
     ui.append(el('h2', 'abs stages-title', RIDE_TEXT.pickTitle));
     ui.append(button('story-again', STORY.again, () => { game.storyTold = true; game.storyBack = 'ridePick'; go('story'); }, 'book'));
-    for (const st of [...RIDE_STAGES]) {
+    for (const st of [...RIDE_STAGES, RIDE_PLAY]) {
       const open = st.free || rideOpen(st.id), card = el('button', 'stage-card ride-card' + (open ? '' : ' locked') + (st.free ? ' play' : ''));
       card.type = 'button'; card.disabled = !open; card.dataset.stage = st.id;
       const pic = el('canvas', 'ride-map');
@@ -846,7 +846,7 @@ function startRide(id) {
 RIDE_SCREENS.ride = {
   animated: true,
   enter() {
-    this.stage = game.rideStage ? RIDE_STAGES[game.rideStage - 1] : RIDE_STAGES[0];
+    this.stage = game.rideStage ? RIDE_STAGES[game.rideStage - 1] : RIDE_PLAY;
     this.grid = (game.rideGrids[this.stage.id] || rideGrid(this.stage.start)).map(r => r.slice());
     this.G = rideGround(this.stage.ground);
     this.look = RIDE_LOOK[this.stage.back];
