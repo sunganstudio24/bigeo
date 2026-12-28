@@ -1155,6 +1155,7 @@ const sfx = {
     else if (name === 'found') { T(660, 0.1, 'sine', 0.2); T(880, 0.14, 'sine', 0.2, 0.08); }
     else if (name === 'good') { T(660, 0.1, 'sine', 0.2); T(880, 0.1, 'sine', 0.2, 0.08); T(1320, 0.2, 'sine', 0.18, 0.16); }
     else if (name === 'empty') T(240, 0.18, 'triangle', 0.15, 0, 160);
+    else if (name === 'laugh') [660, 780, 720, 880].forEach((f, i) => T(f, 0.11, 'triangle', 0.18, i * 0.13, f * 1.25));
     else if (name === 'tick') T(1100, 0.04, 'square', 0.07);
     else if (name === 'drum') { T(130, 0.22, 'sine', 0.4, 0, 70); T(90, 0.12, 'triangle', 0.25); }
     else if (name === 'launch') T(300, 0.3, 'sawtooth', 0.1, 0, 800);
@@ -2697,6 +2698,7 @@ screens.flight = {
     this.blowHeld = false; this.blowId = null; this.blowKey = false;
     this.acc = 0; this.last = 0; this.landedAt = 0; this.spinA = 0; this.pops = [];
     this.pauseAt = 0;
+    this.laughing = false; this.laughShown = false;
     this.boxOpen = false; this.boxAt = 0; this.prevPos = null;
     this.aim = { angle: K.startAngle, power: K.startPower, active: false, dragging: false, pull: 0, previewKey: '', preview: [], pointerId: null };
     this.aimStart = performance.now();
@@ -2946,8 +2948,37 @@ screens.flight = {
       this.result.combo = gridToRows(this.grid).join('/') + '@' + this.result.distance;
       this.stopBlow();
       if (this.blowBtn) this.blowBtn.disabled = true;
+      this.laughing = AYO_LAUGH.show && !this.reachedGoal();
       sfx.play(this.result.inRiver ? 'splash' : 'empty');
     }
+  },
+  // 이번 비행이 목표를 이뤘나(목표가 없으면 추락만 아니면 됨)
+  reachedGoal() {
+    const r = this.result;
+    if (this.stage) return stageOutcome(this.stage, this.info, r, this.rules).ok;
+    if (game.mode === 'challenge') return isChallengeSuccess(r, currentStage());
+    return !r.crashed;
+  },
+  // 못 미쳐도 아요가 통통 뛰며 웃는다
+  drawLaugh(age) {
+    const L = AYO_LAUGH, t = age / 1000 - L.delay;
+    if (!this.laughing || t < 0) return;
+    if (!this.laughShown) {
+      this.laughShown = true;
+      sfx.play('laugh');
+      const r = this.result;
+      ui.append(el('div', 'bubble ayo-bubble', r.inRiver ? L.river : r.crashed ? L.crash : L.land));
+    }
+    const pop = Math.min(1, t / 0.2), hop = Math.abs(Math.sin(t * 9)), x = 800, foot = 640;
+    ctx.save();
+    ctx.translate(x, foot - hop * 34);
+    ctx.rotate(Math.sin(t * 9) * 0.09);
+    ctx.scale(pop * (1 + (1 - hop) * 0.05), pop * (1 - (1 - hop) * 0.06)); // 바닥에 닿을 때 살짝 눌림
+    drawAyo(ctx, 0, -L.size / 2, L.size);
+    ctx.restore();
+    ctx.fillStyle = C.orangeDark; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '900 76px system-ui, sans-serif';
+    haloText(ctx, L.laugh, x - 260, foot - 250 - hop * 24);
   },
   draw(now) {
     if (game.tut && this.pauseAt) now = this.pauseAt;
@@ -2974,7 +3005,8 @@ screens.flight = {
     if (this.landedAt) this.drawLanding(now - this.landedAt);
     this.drawTaps(now);
     this.drawReadout(st.x);
-    if (this.landedAt && now - this.landedAt > LAND_MS) {
+    if (this.landedAt) this.drawLaugh(now - this.landedAt);
+    if (this.landedAt && now - this.landedAt > (this.laughing ? AYO_LAUGH.seconds * 1000 : LAND_MS)) {
       game.flight = this.result;
       go('result');
     }
