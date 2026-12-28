@@ -10,6 +10,7 @@ const RIDE = {
   airDrag: 0.018,       // 공기 저항(클수록 빨리 느려짐)
   solveTimes: 8,        // 부딪힘 계산 반복 횟수(줄이면 가벼워지지만 물렁해짐)
   stuckSeconds: 2.6,    // 아요가 이만큼 멈춰 있으면 "다시 만들어 볼까?"
+  brokeSeconds: 0.9,    // 부서지거나 뒤집혀 멈추면 이만큼 뒤에 아요가 폴짝 나와 혼자 간다
   wetSeconds: 1.3,      // 물에 이만큼 떠 있으면 "다시 만들어 볼까?"
   ayoOutHit: 9,         // 조종석이 이보다 세게 부딪히면 아요가 굴러 나옴
   spread: 0.75,         // 부딪힌 부품 옆 부품에 전해지는 충격 비율
@@ -17,24 +18,34 @@ const RIDE = {
   puffEvery: 0.55, puffFor: 0.32,
   bellowsPush: 21,      // 풀무 하나가 미는 힘(뿜는 동안)
   rotorLift: 21,        // 회전날개 하나가 드는 힘
+  rotorLean: 0.1,       // 회전날개로 뜰 때 앞으로 숙이는 정도(클수록 앞으로 빨리 감)
+  skyRoom: 6,           // 가장 높은 땅보다 이만큼까지만 떠오름
   rotorWarm: 0.35,      // 회전날개가 다 돌기까지 걸리는 시간
   wingGrip: 0.5,        // 편 날개가 바람을 받는 정도
   wingLift: 0.12,       // 앞으로 나아갈 때 날개가 뜨는 정도
   wingDrag: 0.012,      // 편 날개가 앞을 막는 정도
   wingCap: 34,          // 날개 하나가 내는 가장 큰 힘
+  lever: 0.35,          // 풀무·날개가 비거를 기울이는 정도(1이면 그대로, 줄이면 삐뚤게 달아도 덜 넘어짐)
+  bellowsTop: 15,       // 풀무로 낼 수 있는 가장 빠른 빠르기
+  hop: 4.9, hopPush: 1.2, hopWait: 0.9, // 폴짝: 뛰는 힘, 앞으로 미는 힘, 다시 뛸 때까지(초)
+  ayoHop: 5.8, ayoRoll: 4.2, ayoPush: 9,  // 아요 혼자일 때: 뛰는 힘, 스스로 구르는 빠르기와 힘
+  airLevel: 2.2, airDamp: 0.9,          // 공중에서 저절로 바로잡는 정도(키우면 덜 뒤집힘)
+  tailLevel: 6, tailDamp: 3,            // 연 꼬리가 바로잡는 정도
+  wear: 0.9,            // 길에 놓인 물건을 이만큼(초) 밀면 터짐
+  windPush: 0.3,        // 바람 기둥이 부품을 미는 정도
   level: 7, levelDamp: 4, // 날개·회전날개를 켰을 때 몸을 바로잡는 힘
 };
 
 // 부품: w·h = 반쪽 너비·높이(round면 반지름 w), mass 무게, hold = 이보다 세게 부딪히면 떨어짐(칸/초)
 // grip 미끄럼(클수록 안 미끄러짐), bounce 튕김, gauge = 쓸 수 있는 시간(초)
 const RIDE_PARTS = {
-  cockpit: { w: 0.46, h: 0.42, mass: 1.0, hold: 14,  grip: 0.5,  bounce: 0.1 },
-  frame:   { w: 0.48, h: 0.48, mass: 0.3, hold: 7,   grip: 0.55, bounce: 0.12 },
-  wheel:   { w: 0.45, round: true, mass: 0.5, hold: 9.5, grip: 0.015, bounce: 0.22 },
+  cockpit: { w: 0.46, h: 0.42, mass: 1.0, hold: 14,  grip: 0.25,  bounce: 0.1 },
+  frame:   { w: 0.48, h: 0.48, mass: 0.3, hold: 6.5, grip: 0.2, bounce: 0.12 },
+  wheel:   { w: 0.45, round: true, mass: 0.5, hold: 11, grip: 0.015, bounce: 0.22 },
   wing:    { w: 0.48, h: 0.26, mass: 0.2, hold: 6.5, grip: 0.4,  bounce: 0.1 },
-  bellows: { w: 0.46, h: 0.38, mass: 0.5, hold: 7.5, grip: 0.5,  bounce: 0.1, gauge: 7 },
-  rotor:   { w: 0.4,  h: 0.44, mass: 0.35, hold: 6.5, grip: 0.4, bounce: 0.1, gauge: 4.5 },
-  weight:  { w: 0.42, h: 0.3,  mass: 1.8, hold: 16,  grip: 0.6,  bounce: 0.05 },
+  bellows: { w: 0.46, h: 0.38, mass: 0.5, hold: 6.5, grip: 0.2,  bounce: 0.1, gauge: 7 },
+  rotor:   { w: 0.4,  h: 0.44, mass: 0.35, hold: 6.5, grip: 0.4, bounce: 0.1, gauge: 5.5 },
+  weight:  { w: 0.42, h: 0.3,  mass: 1.4, hold: 12,  grip: 0.25,  bounce: 0.05 },
   tail:    { w: 0.42, h: 0.14, mass: 0.12, hold: 9,  grip: 0.3,  bounce: 0.1 },
 };
 // 달리는 중에 누르는 버튼(왼쪽부터)
@@ -43,9 +54,10 @@ const RIDE_KEYS = ['bellows', 'wing', 'rotor'];
 // 길에 놓인 물건: hold = 이보다 세게 부딪히면 깨짐(없으면 안 깨지고 와르르 굴러감)
 const RIDE_PROPS = {
   straw: { w: 0.62, h: 0.42, mass: 0.1, grip: 0.35, bounce: 0.15, hold: 7 },             // 짚더미
-  jar:   { w: 0.46, round: true, mass: 0.5, grip: 0.5, bounce: 0.1, hold: 3.2 }, // 항아리
-  crate: { w: 0.5, h: 0.5, mass: 0.45, grip: 0.6, bounce: 0.1, hold: 9 },       // 나무 상자
-  plank: { w: 1.1, h: 0.12, mass: 0.4, grip: 0.6, bounce: 0.1 },                 // 끊어진 다리 널빤지
+  jar:   { w: 0.46, round: true, mass: 0.5, grip: 0.5, bounce: 0.1, hold: 2.6 }, // 항아리
+  crate: { w: 0.5, h: 0.5, mass: 0.45, grip: 0.3, bounce: 0.1, hold: 5 },       // 나무 상자
+  sack:  { w: 0.62, h: 0.42, mass: 0.9, grip: 0.4, bounce: 0.02, hold: 7.5 },              // 쌀가마(무거워서 가벼운 비거는 튕겨 나감)
+  plank: { w: 1.1, h: 0.14, mass: 0.4, grip: 0.6, bounce: 0.05, crumble: 0.8 }, // 다리 널빤지: 밟고 crumble초 뒤에 떨어짐
 };
 
 // ----- 스테이지 -----
@@ -59,18 +71,18 @@ const RIDE_PROPS = {
 // fact: 도착했을 때 하모가 해 주는 말, tip: 못 갔을 때 해 주는 말
 const RIDE_STAGES = [
   {
-    id: 1, name: '내리막 굴러가기', back: 'hill',
-    say: ['망진산 내리막을 굴러 내려가 보자!', '아래 빈칸에 수레바퀴를 달아 줘!'],
+    id: 1, name: '내리막 굴러가기', back: 'hill', hop: true,
+    say: ['망진산 내리막을 굴러 내려가 보자!', '아래 빈칸에 수레바퀴를 달아 줘!', '달리다가 폴짝 버튼을 누르면 뛰어올라!'],
     fact: '바퀴가 있으면 내리막에서 점점 빨라져!',
     tip: '바퀴를 앞뒤로 하나씩 달아 볼까?',
     ground: [[-9, 28], [-7, 21.6], [0, 19.6], [5, 17.9], [10, 15.9], [14, 14.2], [19, 11.6], [22, 10.2], [25, 9.9], [28, 10.5], [30, 11.3], [30.3, 9.2], [35, 7.4], [41, 4.6], [45, 3.6], [51, 3.3], [55, 3.1], [61, 2.4], [66, 2], [84, 2], [86, 9]],
     slot: { x: 2, y: 19 }, cols: 3, rows: 3,
     start: ['.C.', 'FFF', '...'], recommend: ['.C.', 'FFF', 'H.H'],
     parts: { cockpit: 1, frame: 3, wheel: 3 }, fresh: ['wheel'],
-    goal: 72, time: 13,
-    box: { x: 34, y: 11.4 },
-    baks: [{ x: 23, y: 12.6 }],
-    props: [['jar', 47.2, 4.0], ['jar', 48.2, 4.0], ['jar', 47.7, 4.8]],
+    goal: 72, time: 14,
+    box: { x: 35, y: 16.2 },
+    baks: [{ x: 23, y: 12.6 }, { x: 15.5, y: 17.4 }, { x: 58, y: 6.6 }],
+    props: [['jar', 47.2, 4.0], ['jar', 48.2, 4.0], ['jar', 47.7, 4.8], ['jar', 62.5, 2.77], ['jar', 63.5, 2.67]],
     stars: ['goal', 'time', 'box'],
   },
   {
@@ -78,14 +90,14 @@ const RIDE_STAGES = [
     say: ['짚더미를 와르르 밀고, 구덩이를 훌쩍 넘어 보자!', '출발한 뒤에 풀무 버튼을 누르면 바람이 밀어 줘!'],
     fact: '풀무로 빨라지면 구덩이도 훌쩍 넘을 수 있어!',
     tip: '풀무를 더 일찍 켜서 쌩 달려 볼까?',
-    ground: [[-7, 15], [-5.2, 8.6], [0, 8.4], [6, 8], [15, 7.4], [18, 6.6], [22, 4.7], [24.5, 4.2], [27.5, 4.9], [30, 6.1], [30.2, -1.5], [34.6, -1.5], [34.8, 5], [42, 4.8], [46, 4.2], [51, 4], [55, 4.3], [58, 5.1], [58.2, -1.5], [61, -1.5], [61.2, 4.4], [66, 4], [86, 4], [88, 12]],
-    slot: { x: 1, y: 8.45 }, cols: 4, rows: 3,
+    ground: [[-7, 17], [-5.2, 10.4], [0, 9.8], [6, 8.8], [15, 7.4], [18, 6.6], [22, 4.7], [24.5, 4.2], [27.5, 4.9], [30, 6.1], [30.2, -1.5], [33.6, -1.5], [33.8, 4.9], [42, 4.6], [46, 4.1], [51, 3.9], [55, 4.2], [58, 5], [58.2, -1.5], [60.2, -1.5], [60.4, 4.2], [66, 3.6], [86, 3.6], [88, 12]],
+    slot: { x: 1, y: 9.85 }, cols: 4, rows: 3,
     start: ['.C..', '.FF.', '....'], recommend: ['.C..', 'BFFB', 'H..H'],
     parts: { cockpit: 1, frame: 4, wheel: 3, bellows: 2 }, fresh: ['bellows'],
-    goal: 73, time: 11,
+    goal: 73, time: 9,
     box: { x: 32.6, y: 8.9 },
     baks: [{ x: 20, y: 8.8 }, { x: 59.6, y: 8 }],
-    props: [['straw', 11.6, 8.07], ['straw', 12.9, 7.98], ['straw', 11.6, 8.91], ['straw', 12.9, 8.82], ['straw', 12.25, 9.7], ['straw', 12.25, 10.54], ['crate', 47.5, 4.66], ['crate', 48.6, 4.62], ['jar', 48, 5.6]],
+    props: [['straw', 11.6, 8.35], ['straw', 12.9, 8.15], ['straw', 11.6, 9.19], ['straw', 12.9, 8.99], ['straw', 12.25, 9.95], ['straw', 12.25, 10.79], ['crate', 47.5, 4.56], ['crate', 48.6, 4.52], ['jar', 48, 5.5]],
     stars: ['goal', 'time', 'box'],
   },
   {
@@ -93,15 +105,15 @@ const RIDE_STAGES = [
     say: ['날개를 펴고 남강을 훨훨 건너 보자!', '언덕 끝에서 날개 버튼을 눌러 봐!'],
     fact: '날개를 펴면 바람을 타고 멀리 미끄러져!',
     tip: '언덕 끝에서 날개를 펴고, 회전날개도 돌려 볼까?',
-    ground: [[-9, 28], [-7, 21.2], [0, 19.4], [5, 17.8], [9, 15.8], [13, 13.6], [17, 12.2], [20.5, 11.9], [24, 12.9], [24.3, -1], [43.5, -1], [48, 1.8], [52, 2.7], [56, 2.6], [63, 1.4], [82, 1.2], [84, 12]],
+    ground: [[-9, 28], [-7, 21.2], [0, 19.4], [5, 17.8], [9, 15.8], [13, 13.6], [17, 12.2], [20.5, 11.9], [24, 12.9], [24.3, 2.5], [37, 2.5], [42.5, 5], [47, 5.8], [53, 5.6], [62, 3.6], [82, 3.4], [84, 13]],
     slot: { x: 0.5, y: 19 }, cols: 5, rows: 4,
     start: ['.....', '.....', '.FCF.', '.....'], recommend: ['.....', '..R..', 'WFCFW', '.H.H.'],
-    parts: { cockpit: 1, frame: 4, wheel: 2, wing: 4, rotor: 2, bellows: 1 }, fresh: ['wing', 'rotor'],
-    goal: 70, time: 13, water: [24.3, 46.9, 1.1],
-    box: { x: 38, y: 13.5 },
-    baks: [{ x: 31, y: 13 }, { x: 44.5, y: 8 }],
-    lanterns: [26, 29, 32, 35, 38, 41, 44],
-    props: [['jar', 64, 1.85], ['jar', 65, 1.83], ['jar', 64.5, 2.65]],
+    parts: { cockpit: 1, frame: 4, wheel: 2, wing: 4, rotor: 2 }, fresh: ['wing', 'rotor'],
+    goal: 70, time: 13, water: [24.3, 41.2, 4.4],
+    box: { x: 36, y: 13.8 },
+    baks: [{ x: 30, y: 13 }, { x: 42, y: 10.4 }],
+    lanterns: [26, 28.3, 30.6, 32.9, 35.2, 37.5, 39.8],
+    props: [['jar', 64, 4.05], ['jar', 65, 4.04], ['jar', 64.5, 4.86]],
     stars: ['goal', 'time', 'box'],
   },
 ];
@@ -119,7 +131,7 @@ const RIDE_TEXT = {
   usedUp: '그 부품은 다 썼어.',
   pickFirst: '아래에서 부품을 먼저 골라 줘.',
   ready: '좋아! 출발해 보자!',
-  buttons: { bellows: '풀무', wing: '날개', rotor: '회전날개' },
+  buttons: { hop: '폴짝', bellows: '풀무', wing: '날개', rotor: '회전날개' },
   goal: '도착',
   arrived: '도착!',
   rolled: '데굴데굴 도착!',      // 아요 혼자 굴러서 도착했을 때
@@ -128,8 +140,9 @@ const RIDE_TEXT = {
   star: { goal: '도착하기', time: '{n}초 안에', box: '별 상자' },
   next: '다음 스테이지',
   pick: '스테이지 고르기',
+  play: '자유 놀이터',
   lookHint: '이 길을 지나 저기까지 가는 거야!',
-  pops: { straw: '와르르!', jar: '쨍그랑!', crate: '와장창!', part: '툭!', out: '데굴!', box: '별 상자!' },
+  pops: { straw: '와르르!', jar: '쨍그랑!', crate: '와장창!', sack: '퍽!', roll: '조심!', part: '툭!', out: '데굴!', box: '별 상자!' },
 };
 // 카메라: 화면에서 1칸을 몇 픽셀로 볼지(1920×1080 기준)
 const RIDE_CAM = {
@@ -139,6 +152,7 @@ const RIDE_CAM = {
   fastAt: 15,      // 이 빠르기에서 가장 멀리 보임
   ahead: 0.32,     // 달리는 쪽을 미리 보여 주는 정도(초)
   lookSeconds: 3.2, // 출발 전에 길을 훑어보는 시간
+  slowFor: 0.55, slowTo: 0.35, // 크게 부서질 때 느린 화면: 몇 초 동안, 얼마나 느리게(1이면 끄기)
   shake: 1.1,      // 세게 부딪힐 때 흔들림
 };
 // 부품을 처음 고를 때 하모가 하는 말
@@ -152,9 +166,10 @@ RIDE_TEXT.intro = {
   bellows: '풀무 버튼을 누르면 바람이 앞으로 밀어 줘!',
   tail: '연 꼬리를 달면 덜 흔들려!',
 };
-// runRideTest()가 쓰는 조작: [출발하고 몇 초 뒤, 누르는 버튼]
+// 검사에 쓰는 조작: [출발하고 몇 초 뒤, 누르는 버튼]
+// plans 추천 조립, others 다른 조립, kid 아이가 누를 법한 때 [빠르면, 늦으면]
 const RIDE_TESTS = [
-  { plans: [[]], others: [[['.C.', 'FFF', 'HHH'], []], [['...', 'FFC', 'H.H'], []]] },
-  { plans: [[[0.5, 'bellows']], [[1.1, 'bellows']], [[2, 'bellows']], [[3.2, 'bellows']]], others: [[['BC..', 'BFF.', 'H.H.'], [[0.8, 'bellows']]], [['....', '.CFB', '.H.H'], [[0.8, 'bellows']]]] },
-  { plans: [[[4, 'wing'], [4.5, 'rotor']], [[4, 'wing'], [5, 'rotor']], [[4.5, 'wing'], [3.5, 'rotor']], [[5, 'wing'], [4, 'rotor']]], others: [[['.....', '.W.W.', '.FCF.', '.H.H.'], [[4, 'wing']]], [['.....', '.R.R.', '.FCF.', '.H.H.'], [[4, 'rotor']]]] },
+  { plans: [[], [[4.2, 'hop'], [6, 'hop']], [[4, 'hop'], [8.6, 'hop']], [[6, 'hop']]], others: [[['.C.', 'FFF', 'HHH'], []], [['...', 'FFC', 'H.H'], []]], kid: { hop: [0, 0] } },
+  { plans: [[[0.5, 'bellows']], [[1.1, 'bellows']], [[2, 'bellows']]], others: [[['BC..', 'BFF.', 'H.H.'], [[0.8, 'bellows']]], [['....', '.CFB', '.H.H'], [[0.8, 'bellows']]]], kid: { bellows: [0.3, 3.5] } },
+  { plans: [[[4, 'wing'], [4.5, 'rotor']], [[4, 'wing'], [5, 'rotor']], [[4.5, 'wing'], [3.5, 'rotor']], [[5, 'wing'], [4, 'rotor']]], others: [[['.....', '.W.W.', '.FCF.', '.H.H.'], [[4, 'wing']]], [['.....', '.R.R.', '.FCF.', '.H.H.'], [[4, 'rotor']]]], kid: { wing: [2.5, 5.5], rotor: [3, 6] } },
 ];

@@ -740,10 +740,13 @@ html, body {
 .sp-card .stage-lock span { display: none; }
 
 /* ----- 타고 가기 ----- */
-.ride-row { height: 19rem; grid-template-columns: repeat(3, 1fr); gap: 0.8rem; }
-.ride-card { padding: 0.8rem 0.6rem; gap: 0.6rem; justify-content: flex-start; }
-.ride-map { width: 100%; border: 0.12rem solid var(--ink); border-radius: 0.8rem; }
-.ride-name { display: flex; align-items: center; gap: 0.5rem; font-size: 1.6rem; font-weight: 900; white-space: nowrap; }
+.ride-row { height: 19rem; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: 1fr 1fr; gap: 0.6rem 0.7rem; }
+.ride-card { padding: 0.35rem 0.4rem; gap: 0.15rem; justify-content: flex-start; }
+.ride-card.play { background: #e3f3d2; justify-content: center; gap: 0.6rem; }
+.ride-card .sp-num { width: 1.6rem; height: 1.6rem; font-size: 1.05rem; flex: none; }
+.ride-card .sp-star { font-size: 1.3rem; }
+.ride-map { width: 8.6rem; height: 4.95rem; border: 0.12rem solid var(--ink); border-radius: 0.8rem; }
+.ride-name { display: flex; align-items: center; gap: 0.25rem; line-height: 1.35; font-size: 1.04rem; font-weight: 900; white-space: nowrap; }
 .ride-card .stage-lock span { display: none; }
 .ride-pick-bubble { left: 6.4rem; top: 23.2rem; width: 27rem; min-height: 3rem; font-size: 1.4rem; }
 .btn.ride-old { right: 1rem; top: 23.1rem; width: 12.4rem; min-height: 3.2rem; font-size: 1.35rem; }
@@ -751,6 +754,9 @@ html, body {
 .ride-tray { top: 20.4rem; left: 9.3rem; right: 10.5rem; transform: none; width: auto; justify-content: center; gap: 0.2rem; }
 .ride-tray .tray-item { width: 4.5rem; min-width: 0; }
 .ride-tray .tray-item .name { font-size: 0.86rem; white-space: nowrap; }
+.ride-tray.many { gap: 0.15rem; }
+.ride-tray.many .tray-item { width: 3.38rem; padding-left: 0; padding-right: 0; }
+.ride-tray.many .name { display: none; }
 .ride-result .star-text { margin-top: 0.45rem; }
 .btn.ride-clear { left: 0.8rem; top: 21.2rem; width: 8.2rem; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
 .btn.ride-rec { left: 0.8rem; top: 17.2rem; width: 8.2rem; font-size: 1.2rem; padding: 0.2rem 0.4rem; }
@@ -759,17 +765,16 @@ html, body {
 .btn.ride-again { top: 0.6rem; width: 9.6rem; min-height: 3.2rem; font-size: 1.2rem; }
 .btn.pulse { background: var(--orange); animation: ride-pulse 0.6s ease-in-out infinite alternate; }
 @keyframes ride-pulse { to { transform: scale(1.08); } }
-.ride-btns { position: absolute; left: 1rem; bottom: 0.9rem; display: flex; gap: 1.2rem; pointer-events: none; }
+.ride-btns { position: absolute; right: 1rem; bottom: 0.9rem; display: flex; gap: 1.2rem; pointer-events: none; }
 .ride-btn {
-  --g: 100%;
   position: relative; width: 6.6rem; height: 6.6rem; pointer-events: auto; touch-action: none; cursor: pointer;
   display: flex; flex-direction: column; align-items: center; justify-content: center; font: inherit; color: var(--ink);
-  border: 0.15rem solid var(--ink); border-radius: 50%;
-  background: radial-gradient(circle, var(--paper) 0 62%, transparent 63%), conic-gradient(#8cc859 var(--g), #d9d3c4 0);
+  border: 0; border-radius: 50%; background: none; padding: 0;
 }
-.ride-btn canvas { width: 3.3rem; height: 3.3rem; pointer-events: none; }
-.ride-btn span { font-size: 1.05rem; font-weight: 900; line-height: 1; pointer-events: none; white-space: nowrap; }
-.ride-btn.on { background: radial-gradient(circle, #ffc983 0 62%, transparent 63%), conic-gradient(#f28c38 var(--g), #d9d3c4 0); transform: scale(1.07); }
+.ride-btn canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ride-btn span { position: absolute; left: 0; right: 0; bottom: 1.05rem; text-align: center; font-size: 1.05rem; font-weight: 900; line-height: 1; pointer-events: none; white-space: nowrap; }
+.ride-btn.on { transform: scale(1.07); }
+.ride-btn.hint { animation: ride-pulse 0.5s ease-in-out infinite alternate; }
 .ride-btn.gone { opacity: 0.35; }
 .ride-result { left: 11.4rem; top: 2.2rem; width: 25.2rem; padding: 0.6rem 0.9rem; }
 .ride-result h2 { font-size: 2rem; font-weight: 900; text-align: center; line-height: 1.2; }

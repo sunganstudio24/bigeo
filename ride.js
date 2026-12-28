@@ -84,11 +84,11 @@ const ridePartMass = q => RIDE_PARTS[q.part.key].mass;
 function createRide(stage, grid) {
   const G = rideGround(stage.ground);
   const ride = {
-    stage, G, grid, t: 0, step: 0, parts: [], bodies: [], ayo: null, cockpit: null, events: [], pairs: new Set(),
+    stage, G, grid, sky: Math.max(...stage.ground.slice(2, -2).map(p => p[1])) + RIDE.skyRoom, t: 0, step: 0, parts: [], bodies: [], ayo: null, cockpit: null, events: [], pairs: new Set(),
     on: { bellows: false, wing: false, rotor: false }, onAt: { bellows: 0, wing: 0, rotor: 0 }, gauge: {},
-    won: false, wonAt: 0, stuck: false, still: 0, stillX: 0, wetTime: 0, box: false, baks: [], lit: 0, far: -99, maxSpeed: 0, lost: 0, broken: false,
+    won: false, wonAt: 0, hopAt: -9, touchAt: -9, stuck: false, still: 0, stillX: 0, stillY: 0, wetTime: 0, box: false, baks: [], lit: 0, far: -99, maxSpeed: 0, lost: 0, broken: false,
   };
-  for (const k of RIDE_KEYS) if (RIDE_PARTS[k].gauge) ride.gauge[k] = RIDE_PARTS[k].gauge;
+  for (const k of RIDE_KEYS) if (RIDE_PARTS[k].gauge) ride.gauge[k] = rideGauge(stage, k);
   const rows = grid.length, cols = grid[0].length, at = {};
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     const key = grid[r][c];
@@ -104,14 +104,27 @@ function createRide(stage, grid) {
     if (q && !(p.key === 'wheel' && q.key === 'wheel')) { p.links.add(q); q.links.add(p); }
   }
   rideSplit(ride, ride.parts, null);
-  for (const [key, x, y] of stage.props || []) {
-    const q = rideShape(RIDE_PROPS[key], 0, 0), b = rideBody('prop', [q], x, y, 0);
-    b.key = key; b.asleep = true;
+  for (const [key, x, y, wake, a] of ridePropList(stage)) {
+    const q = rideShape(RIDE_PROPS[key], 0, 0), b = rideBody('prop', [q], x, y, a || 0);
+    b.key = key; b.asleep = true; b.wake = wake || 0; b.cos = Math.cos(b.a); b.sin = Math.sin(b.a);
     rideWeigh(b, () => RIDE_PROPS[key].mass);
+    if (RIDE_PROPS[key].crumble) { b.fixed = true; b.im = b.iI = 0; b.m = 1e6; } // 다리 널빤지: 밟기 전까지 안 움직임
     ride.bodies.push(b);
   }
   return ride;
 }
+// 길에 놓인 물건 + 다리(bridges: [왼쪽, 오른쪽, 높이])를 널빤지로 펼친 것
+function ridePropList(stage) {
+  const list = (stage.props || []).slice(), w = RIDE_PROPS.plank.w * 2;
+  for (const [x0, x1, y] of stage.bridges || []) for (let x = x0 + w / 2; x < x1; x += w) list.push(['plank', x, y - RIDE_PROPS.plank.h]);
+  return list;
+}
+// 그 자리에 부는 바람(없으면 null). winds: [왼쪽, 오른쪽, 아래, 위, 위로 부는 세기, 앞으로 부는 세기]
+function rideWind(stage, x, y) {
+  for (const w of stage.winds || []) if (x > w[0] && x < w[1] && y > w[2] && y < w[3]) return w;
+  return null;
+}
+function rideGauge(stage, key) { return (stage.gauge && stage.gauge[key]) || RIDE_PARTS[key].gauge; }
 // 이어진 부품끼리 묶어 새 몸을 만든다. from = 갈라지기 전의 몸
 function rideSplit(ride, parts, from) {
   const seen = new Set(), made = [];
@@ -143,12 +156,27 @@ function rideSay(ride, type, x, y, v, key) { ride.events.push({ type, x, y, v, k
 // 버튼: 켜고 끈다. 그 부품이 없거나 다 쓰면 false
 function rideParts(ride, key) { return ride.parts.filter(p => p.key === key && p.alive && (p.body === ride.cockpit.body)); }
 function rideToggle(ride, key) {
+  if (key === 'hop') return rideHop(ride);
   if (!ride.cockpit || !rideParts(ride, key).length || (ride.gauge[key] !== undefined && ride.gauge[key] <= 0)) return false;
   ride.on[key] = !ride.on[key]; ride.onAt[key] = ride.t;
   rideSay(ride, 'button', 0, 0, ride.on[key] ? 1 : 0, key);
   return true;
 }
 
+// 폴짝: 땅에 닿아 있을 때 한 번 뛴다. 아요 혼자 굴러갈 때는 어느 스테이지에서나 쓸 수 있다
+function rideCanHop(ride) { return !!ride.cockpit && (!!ride.stage.hop || !!ride.ayo || ride.lost > 0); }
+// 부서졌거나 기울어져서 더 못 가는 모양
+function rideWreck(ride) { return ride.lost > 0 || Math.cos(ride.cockpit.body.a) < 0.9; }
+function rideHop(ride) {
+  // 부서져서 거의 멈췄으면 아요가 바로 뛰어내린다
+  if (rideCanHop(ride) && !ride.ayo && rideWreck(ride) && ride.still > 0.25) { rideOut(ride, 4.5); ride.hopAt = ride.t; return true; }
+  if (!rideCanHop(ride) || (!ride.stage.hop && !ride.ayo) || ride.t - ride.hopAt < RIDE.hopWait || ride.t - ride.touchAt > 0.15) return false;
+  const b = rideAyoBody(ride), up = ride.ayo ? RIDE.ayoHop : RIDE.hop;
+  b.vy = Math.max(b.vy, 0) + up; b.vx += RIDE.hopPush; b.w *= 0.4;
+  ride.hopAt = ride.t; ride.touchAt = -9;
+  rideSay(ride, 'hop', b.x, b.y - 0.8, 1);
+  return true;
+}
 // 아요가 있는 곳
 function rideAyo(ride) { const s = ride.ayo || (ride.cockpit && ride.cockpit.shape); return s ? { x: s.x, y: s.y } : { x: ride.stage.slot.x, y: ride.stage.slot.y }; }
 function rideAyoBody(ride) { return ride.ayo || ride.cockpit.body; }
@@ -177,42 +205,62 @@ function rideForces(ride, dt) {
       const b = p.body, s = p.shape, rx = s.x - b.x, ry = s.y - b.y;
       let fx = 0, fy = 0;
       if (key === 'bellows') {
-        if (beat < RIDE.puffFor) { fx = b.cos * RIDE.bellowsPush; fy = b.sin * RIDE.bellowsPush; }
+        // 빨라질수록 덜 밀어서 끝없이 빨라지지 않는다
+        const k = clamp((RIDE.bellowsTop - (b.vx * b.cos + b.vy * b.sin)) / 6, 0, 1);
+        if (beat < RIDE.puffFor) { fx = b.cos * RIDE.bellowsPush * k; fy = b.sin * RIDE.bellowsPush * k; }
       } else if (key === 'rotor') {
-        const k = Math.min(1, age / RIDE.rotorWarm);
-        p.spin += dt * 34 * k;
+        const k = Math.min(1, age / RIDE.rotorWarm) * clamp((ride.sky - s.y) / 3, 0, 1); // 너무 높이 올라가 화면 밖으로 나가지 않게
+        p.spin += dt * 34 * Math.min(1, age / RIDE.rotorWarm);
         fx = -b.sin * RIDE.rotorLift * k; fy = b.cos * RIDE.rotorLift * k;
       } else {
         // 편 날개: 바람을 받는 판. 떨어지면 받쳐 주고, 앞으로 가면 뜬다
-        const vx = b.vx - b.w * ry, vy = b.vy + b.w * rx, sp = Math.hypot(vx, vy);
+        const wind = rideWind(stage, s.x, s.y), vx = b.vx - b.w * ry - (wind ? wind[5] : 0), vy = b.vy + b.w * rx - (wind ? wind[4] : 0), sp = Math.hypot(vx, vy);
         const vt = vx * b.cos + vy * b.sin, vn = -vx * b.sin + vy * b.cos;
         const lift = clamp(-RIDE.wingGrip * vn * sp + (vt > 0 ? RIDE.wingLift * vt * vt : 0), -RIDE.wingCap * 0.4, RIDE.wingCap), drag = -RIDE.wingDrag * vt * Math.abs(vt);
         fx = -b.sin * lift + b.cos * drag; fy = b.cos * lift + b.sin * drag;
       }
-      b.vx += fx * b.im * dt; b.vy += fy * b.im * dt; b.w += (rx * fy - ry * fx) * b.iI * dt;
+      b.vx += fx * b.im * dt; b.vy += fy * b.im * dt; b.w += (rx * fy - ry * fx) * RIDE.lever * b.iI * dt;
     }
   }
   const main = ride.cockpit && ride.cockpit.body;
   if (main && main.touching < 2 && (ride.on.wing || ride.on.rotor)) {
     // 날개나 회전날개를 켜면 고개를 가는 쪽으로 천천히 맞춘다(어린이가 뒤집히지 않게)
-    const want = clamp(Math.atan2(main.vy, Math.max(3, Math.abs(main.vx))) * 0.45, -0.3, 0.2), off = Math.atan2(Math.sin(main.a - want), Math.cos(main.a - want));
+    const want = clamp(Math.atan2(main.vy, Math.max(3, Math.abs(main.vx))) * 0.45, -0.3, ride.on.rotor ? -RIDE.rotorLean : 0.2), off = Math.atan2(Math.sin(main.a - want), Math.cos(main.a - want));
     main.w += (-RIDE.level * off - RIDE.levelDamp * main.w) * dt;
   }
-  for (const p of ride.parts) if (p.key === 'tail' && p.alive) p.body.w *= 1 - 1.6 * dt;
+  else if (main && main.touching < 2) {
+    // 공중에서는 살짝만 바로잡는다. 연 꼬리를 달면 훨씬 잘 버틴다
+    const off = Math.atan2(Math.sin(main.a), Math.cos(main.a));
+    main.w += (-RIDE.airLevel * off - RIDE.airDamp * main.w) * dt;
+  }
+  for (const p of ride.parts) if (p.key === 'tail' && p.alive && p.body === main) {
+    const off = Math.atan2(Math.sin(main.a), Math.cos(main.a));
+    main.w += (-RIDE.tailLevel * off - RIDE.tailDamp * main.w) * dt;
+  }
+  // 바람 기둥: 부품마다 조금씩 떠밀린다(편 날개는 위에서 크게 받는다)
+  if (stage.winds) for (const b of ride.bodies) if (!b.asleep && !b.fixed && b.kind !== 'prop') for (const q of b.shapes) {
+    const w = rideWind(stage, q.x, q.y);
+    if (w) { b.vx += (w[5] - b.vx) * RIDE.windPush * b.im * dt; b.vy += Math.max(0, w[4] - b.vy) * RIDE.windPush * b.im * dt; }
+  }
   for (const b of ride.bodies) {
-    if (b.asleep) continue;
+    if (b.asleep || b.fixed) continue;
     b.vy -= g * dt;
     let keep = 1 - RIDE.airDrag * Math.min(6, Math.hypot(b.vx, b.vy)) * dt;
     if (water && b.x > water[0] && b.x < water[1]) {
       const sink = clamp((water[2] - b.y) / 0.5 + 0.5, 0, 1);
       if (sink > 0) {
         if (!b.wet) { b.wet = 1; if (b.vy < -2) rideSay(ride, 'splash', b.x, water[2], -b.vy); }
+        if (stage.flow) b.vx += (stage.flow - b.vx) * sink * dt; // 물살
         b.vy += g * 1.7 * sink * dt; keep -= 2.4 * sink * dt; b.w *= 1 - 2 * sink * dt;
       } else if (b.y > water[2] + 1) b.wet = 0;
     }
     if (ride.won && b.x > stage.goal - 2) keep -= 2.2 * dt; // 도착하면 천천히 멈춘다
     b.vx *= keep; b.vy *= keep; b.w *= 1 - 0.25 * dt;
-    if (b.kind === 'ayo') b.w *= 1 - 0.35 * dt;
+    if (b.kind === 'ayo') {
+      b.w *= 1 - 0.35 * dt;
+      // 혼자 남은 아요는 멈추지 않고 데굴데굴 앞으로 간다
+      if (ride.t - ride.touchAt < 0.15 && !b.wet && !ride.won && !stage.free && b.vx < RIDE.ayoRoll) { b.vx += RIDE.ayoPush * dt; b.w -= RIDE.ayoPush * 2 * dt; }
+    }
   }
 }
 
@@ -359,7 +407,7 @@ function rideBreak(ride, hits) {
       if (nb.shapes.length > 1 || !off.has(p)) continue;
       // 떨어진 부품은 톡 튀어 오른다(순서로 정해서 늘 같음)
       const dx = nb.x - was.x, dy = nb.y - was.y, L = Math.hypot(dx, dy) || 1;
-      nb.vx = nb.vx * 0.75 + dx / L * 2.2; nb.vy = nb.vy * 0.6 + 2.6 + dy / L * 1.4; nb.w += (p.id % 2 ? 1 : -1) * (4 + p.id % 3);
+      nb.vx = nb.vx * 0.85 + dx / L * 2.4; nb.vy = nb.vy * 0.5 + 4.2 + (p.id % 3) * 0.9 + dy / L * 1.4; nb.w += (p.id % 2 ? 1 : -1) * (4 + p.id % 3);
     }
   }
   // 조종석만 남으면 아요가 굴러 나온다
@@ -370,23 +418,34 @@ function rideBreak(ride, hits) {
 function stepRide(ride) {
   const dt = RIDE_DT, stage = ride.stage, list = [], bodies = ride.bodies;
   rideForces(ride, dt);
-  for (const b of bodies) if (!b.asleep) { b.touching = 0; rideGroundHits(ride, list, b); }
+  for (const b of bodies) {
+    if (b.wake && ride.far > b.wake) { b.wake = 0; b.asleep = false; b.vx = -1.5; rideSay(ride, 'roll', b.x, b.y, 1, b.key); } // 때가 되면 굴러 내려온다
+    if (b.crack && ride.t > b.crack) { b.crack = 0; b.ghost = true; b.fixed = b.asleep = false; const k = RIDE_PROPS[b.key]; b.m = k.mass; b.im = 1 / b.m; b.iI = 3 / (b.m * k.w * k.w); b.w = (b.x > ride.far ? 1 : -1) * 1.2; rideSay(ride, 'fall', b.x, b.y, 1, b.key); }
+    if (!b.asleep && !b.ghost) { b.touching = 0; rideGroundHits(ride, list, b); }
+  }
   for (let i = 0; i < bodies.length; i++) for (let j = i + 1; j < bodies.length; j++) {
     const a = bodies[i], b = bodies[j];
-    if (a.asleep && b.asleep) continue;
+    if ((a.asleep && b.asleep) || a.ghost || b.ghost) continue;
     if (a.kind !== 'prop' && b.kind !== 'prop') continue; // 내 부품끼리는 서로 걸리지 않는다
     const dx = a.x - b.x, dy = a.y - b.y, R = a.R + b.R;
     if (dx * dx + dy * dy > R * R) continue;
     const from = list.length;
     for (const p of a.shapes) for (const q of b.shapes) rideShapeHits(list, a, p, b, q);
-    if (list.length > from) { a.asleep = b.asleep = false; a.calm = b.calm = 0; }
+    if (list.length > from) {
+      if (!a.fixed) { a.asleep = false; a.calm = 0; }
+      if (!b.fixed) { b.asleep = false; b.calm = 0; }
+      const deck = a.fixed ? a : b.fixed ? b : null;
+      if (deck && !deck.crack && (a.kind !== 'prop' || b.kind !== 'prop')) { deck.crack = ride.t + RIDE_PROPS[deck.key].crumble; rideSay(ride, 'crack', deck.x, deck.y, 1, deck.key); }
+    }
   }
   rideSolve(ride, list, dt);
   // 부딪힌 세기: 가벼운 물건에 부딪히면 덜 아프다
   const hits = new Map(), smash = new Set();
   for (const c of list) {
     const { a, b } = c, v = -c.v0;
-    a.touching = Math.max(a.touching, c.b ? 1 : 2); if (b) b.touching = Math.max(b.touching, 1);
+    // 계속 밀리는 물건은 닳아서 터진다: 길이 막혀 멈추지 않게
+    if (b && (a.kind === 'prop') !== (b.kind === 'prop')) { const p = a.kind === 'prop' ? a : b; if (!p.fixed && p.wornAt !== ride.step) { p.wornAt = ride.step; p.worn = (p.worn || 0) + dt; if (p.worn > RIDE.wear) smash.add(p); } }
+    a.touching = Math.max(a.touching, !b || b.fixed ? 2 : 1); if (b) b.touching = Math.max(b.touching, a.fixed ? 2 : 1);
     for (const s of [c.sa, c.sb]) if (s && s.part && s.part.key === 'wheel') { s.part.roll += -c.slide * (s === c.sa ? 1 : -1) / RIDE_PARTS.wheel.w * dt; s.part.rolled = ride.step; }
     if (v < 1.5) continue;
     const ka = b ? b.m / (a.m + b.m) : 1, kb = b ? a.m / (a.m + b.m) : 0;
@@ -396,8 +455,9 @@ function stepRide(ride) {
     const id = a === bodies[0] || !b ? 0 : 1;
     if (v > 2.2) rideSay(ride, 'bump', c.x, c.y, v * Math.min(1, b ? Math.min(a.m, b.m) : a.m), (b && b.kind === 'prop' && b.key) || (a.kind === 'prop' && a.key) || (c.sa.part ? c.sa.part.key : a.kind));
   }
+  for (let i = bodies.length - 1; i >= 0; i--) if (bodies[i].ghost && bodies[i].y < -8) bodies.splice(i, 1);
   for (const b of bodies) {
-    if (b.asleep) continue;
+    if (b.asleep || b.fixed) continue;
     b.w = clamp(b.w, -22, 22);
     const sp = Math.hypot(b.vx, b.vy);
     if (sp > 40) { b.vx *= 40 / sp; b.vy *= 40 / sp; }
@@ -413,6 +473,7 @@ function stepRide(ride) {
   ride.t += dt; ride.step++;
   if (!ride.cockpit) return;
   const A = rideAyo(ride), body = rideAyoBody(ride);
+  if (body.touching) ride.touchAt = ride.t;
   ride.far = Math.max(ride.far, A.x); ride.maxSpeed = Math.max(ride.maxSpeed, Math.hypot(body.vx, body.vy));
   // 별 상자·박·유등: 타고 있는 것이나 아요가 닿으면
   const near = (o, r) => Math.hypot(A.x - o.x, A.y - o.y) < r + 0.5 || body.shapes.some(q => Math.hypot(q.x - o.x, q.y - o.y) < r + q.r * 0.7);
@@ -421,14 +482,15 @@ function stepRide(ride) {
   const lit = (stage.lanterns || []).filter(x => x <= ride.far).length;
   if (lit > ride.lit) { ride.lit = lit; rideSay(ride, 'lantern', stage.lanterns[lit - 1], 0, lit); }
   // 도착: 아요가 돗자리에 닿으면
-  if (!ride.won && A.x > stage.goal - 1.6 && A.y < ride.G.heightAt(A.x) + 3) { ride.won = true; ride.wonAt = ride.t; ride.rolled = !!ride.ayo; rideSay(ride, 'won', A.x, A.y, 1); }
+  if (!stage.free && !ride.won && A.x > stage.goal - 1.6 && A.y < ride.G.heightAt(A.x) + 3) { ride.won = true; ride.wonAt = ride.t; ride.rolled = !!ride.ayo; rideSay(ride, 'won', A.x, A.y, 1); }
   // 뒤집힌 채 도착하면 아요가 폴짝 나온다
   if (ride.won && !ride.ayo && ride.t > ride.wonAt + 0.7 && Math.cos(body.a) < 0.5) rideOut(ride, 3);
   // 더 못 가면 알려 준다(판을 끝내지는 않는다)
-  if (Math.abs(A.x - ride.stillX) > 0.35) { ride.stillX = A.x; ride.still = 0; ride.stuck = false; } else ride.still += dt;
+  if (Math.abs(A.x - ride.stillX) + Math.abs(A.y - ride.stillY) > 0.35) { ride.stillX = A.x; ride.stillY = A.y; ride.still = 0; ride.stuck = false; } else ride.still += dt;
   const inWater = stage.water && A.x > stage.water[0] && A.x < stage.water[1] && A.y < stage.water[2] + 0.5;
   ride.wetTime = inWater ? ride.wetTime + dt : 0;
-  if (!ride.won && !ride.stuck && (ride.still > RIDE.stuckSeconds || ride.wetTime > RIDE.wetSeconds)) { ride.stuck = true; if (Math.cos(body.a) < 0.5) rideOut(ride, 3); rideSay(ride, 'stuck', A.x, A.y, inWater ? 1 : 0); }
+  if (!ride.won && !ride.ayo && !inWater && !stage.free && ride.still > RIDE.brokeSeconds && rideWreck(ride)) { rideOut(ride, 4); ride.still = 0; }
+  if (!ride.won && !ride.stuck && (ride.still > RIDE.stuckSeconds || ride.wetTime > RIDE.wetSeconds)) {  ride.stuck = true; if (Math.cos(body.a) < 0.5) rideOut(ride, 3); rideSay(ride, 'stuck', A.x, A.y, inWater ? 1 : 0); }
 }
 // 별 3개
 function rideStars(stage, ride) {
@@ -454,20 +516,58 @@ function simulateRide(stage, grid, plan = [], opt = {}) {
   return ride;
 }
 
-// ----- 2부. 검사: 콘솔에서 runRideTest() -----
+// ----- 2부. 검사: 콘솔에서 runRideTest(), runRideKids() -----
+// 아이가 만들 법한 조립: 처음 놓인 것에 부품을 이어 붙이고, 바퀴는 아래쪽에 두 개 넘게 단다
+function rideKidBuild(st, rng) {
+  const grid = rideGrid(st.start), R = st.rows, C = st.cols, at = (r, c) => (r >= 0 && r < R && c >= 0 && c < C ? grid[r][c] : 'wall'), solid = k => k && k !== 'wall' && k !== 'wheel';
+  const pick = list => (list.length ? list[Math.floor(rng() * list.length)] : null);
+  const beside = low => { const o = []; for (let r = 0; r < R - low; r++) for (let c = 0; c < C; c++) if (!grid[r][c] && [[0, 1], [0, -1], [1, 0], [-1, 0]].some(([a, b]) => solid(at(r + a, c + b)))) o.push([r, c]); return o; };
+  for (const key of PART_ORDER) {
+    if (key === 'cockpit' || key === 'wheel') continue;
+    const left = (st.parts[key] || 0) - rideUsed(grid, key), chance = st.fresh.includes(key) ? 0.9 : key === 'frame' ? 0.3 : 0.5;
+    for (let n = 0; n < left; n++) if (rng() < (n && key !== 'frame' ? 0.6 : chance)) { const p = pick(beside(1)); if (p) grid[p[0]][p[1]] = key; }
+  }
+  // 바퀴: 칸마다 가장 아래 부품 밑
+  const under = []; for (let c = 0; c < C; c++) { let r = R - 1; while (r >= 0 && !grid[r][c]) r--; if (r >= 0 && r < R - 1 && solid(grid[r][c])) under.push([r + 1, c]); }
+  const low = Math.max(...under.map(u => u[0])), spots = under.filter(u => u[0] === low), n = Math.min(spots.length, (st.parts.wheel || 0), rng() < 0.35 ? 3 : 2);
+  for (let i = 0; i < n; i++) { const j = Math.floor(rng() * spots.length), [r, c] = spots.splice(j, 1)[0]; grid[r][c] = 'wheel'; }
+  return grid;
+}
+// 스테이지마다 도착 비율. 버튼은 RIDE_TESTS의 kid에 적힌 때 사이에 아무 때나 누르고 켜 둔다
+function runRideKids(count = 300, only) {
+  return RIDE_STAGES.map((st, i) => {
+    if (only && only !== st.id) return null;
+    const T = RIDE_TESTS[i], rng = createRng(500 + st.id), o = { id: st.id, name: st.name, count, won: 0, stars3: 0, broke: 0, brokeWon: 0, rolled: 0, flip: 0, box: 0, time: 0, seconds: 0, fails: {} };
+    for (let k = 0; k < count; k++) {
+      const grid = rideKidBuild(st, rng), plan = [];
+      for (const key in T.kid) if (key === 'hop') for (let t = 1 + rng() * 2; t < 16; t += 1 + rng() * 3) plan.push([t, 'hop']); else plan.push([T.kid[key][0] + rng() * (T.kid[key][1] - T.kid[key][0]), key]);
+      for (let t = 4; t < 30; t += 1.7) if (!st.hop) plan.push([t, 'hop']);
+      const r = simulateRide(st, grid, plan, { seconds: 35 }), s = rideStars(st, r);
+      if (r.lost || r.ayo) o.broke++;
+      if (r.won) { o.won++; o.seconds += r.wonAt; if (r.lost || r.ayo) o.brokeWon++; if (r.rolled) o.rolled++; if (!r.ayo && Math.cos(r.cockpit.body.a) < 0) o.flip++; if (s[1]) o.time++; if (s.every(Boolean)) o.stars3++; }
+      else { const x = Math.round(rideAyo(r).x / 4) * 4; o.fails[x] = (o.fails[x] || 0) + 1; }
+      if (r.box) o.box++;
+    }
+    o.seconds /= o.won || 1;
+    const p = n => Math.round(n / count * 100) + '%';
+    console.log(st.id + ' ' + st.name + ': 도착 ' + p(o.won) + ' (평균 ' + o.seconds.toFixed(1) + '초), 별 3개 ' + p(o.stars3) + ', 상자 ' + p(o.box) + ', 부서짐 ' + p(o.broke) + ' 중 도착 ' + (o.broke ? Math.round(o.brokeWon / o.broke * 100) : 0) + '%, 아요 혼자 도착 ' + p(o.rolled) + ', 뒤집혀 도착 ' + p(o.flip) + ', 멈춘 곳 ' + JSON.stringify(o.fails));
+    return o;
+  }).filter(Boolean);
+}
 function runRideTest(count = 300) {
   const problems = [], lines = [], sum = r => [r.won, r.step, rideAyo(r).x, rideAyo(r).y, r.lost, r.box].join('/');
   const bad = r => r.bodies.some(b => ![b.x, b.y, b.a, b.vx, b.vy, b.w].every(Number.isFinite) || Math.abs(b.y) > 200);
-  RIDE_STAGES.forEach((st, i) => {
-    const T = RIDE_TESTS[i], name = st.id + '단계 ';
+  [...RIDE_STAGES].forEach((st, i) => {
+    const T = RIDE_TESTS[i] || { plans: [[]], others: [], startWins: true }, name = st.free ? '놀이터 ' : st.id + '단계 ';
     for (const rows of [st.start, st.recommend, ...T.others.map(o => o[0])]) for (const key of PART_ORDER) if (rideUsed(rideGrid(rows), key) > (st.parts[key] || 0)) problems.push(name + rows.join('/') + ' 부품 수 넘침: ' + key);
     const runs = T.plans.map(p => simulateRide(st, rideGrid(st.recommend), p)), won = runs.filter(r => r.won).length;
-    lines.push(name + '추천 도착 ' + won + '/' + runs.length + ', 가장 빠름 ' + Math.min(...runs.filter(r => r.won).map(r => r.wonAt)).toFixed(1) + '초');
-    if (won < runs.length) problems.push(name + '추천이 못 간 조작 ' + (runs.length - won) + '개');
-    if (!runs.some(r => rideStars(st, r).every(Boolean))) problems.push(name + '별 3개를 받을 수 없음');
+    if (st.free) lines.push('놀이터에서 부품을 안 눌러도 간 거리 ' + (rideAyo(runs[0]).x - st.slot.x).toFixed(0) + '칸');
+    else lines.push(name + '추천 도착 ' + won + '/' + runs.length + ', 가장 빠름 ' + Math.min(...runs.filter(r => r.won).map(r => r.wonAt)).toFixed(1) + '초');
+    if (!st.free && won < runs.length) problems.push(name + '추천이 못 간 조작 ' + (runs.length - won) + '개');
+    if (!st.free && !runs.some(r => rideStars(st, r).every(Boolean))) problems.push(name + '별 3개를 받을 수 없음');
     if (sum(simulateRide(st, rideGrid(st.recommend), T.plans[0])) !== sum(runs[0])) problems.push(name + '같은 조작인데 결과가 다름');
     for (const [rows, plan] of T.others) if (!simulateRide(st, rideGrid(rows), plan).won) problems.push(name + '다른 조립이 못 감: ' + rows.join('/'));
-    if (simulateRide(st, rideGrid(st.start), T.plans[0]).won) problems.push(name + '아무것도 안 달아도 도착함');
+    if (!T.startWins && simulateRide(st, rideGrid(st.start), T.plans[0]).won) problems.push(name + '아무것도 안 달아도 도착함');
     // 아무 조립 + 아무 때나 누르기: 멈추거나 숫자가 깨지지 않는지
     const rng = createRng(77 + st.id); let wins = 0, broke = 0, slow = 0;
     for (let k = 0; k < count; k++) {
@@ -475,7 +575,7 @@ function runRideTest(count = 300) {
       for (const key of PART_ORDER) for (let n = 0; n < (st.parts[key] || 0); n++) if (key === 'cockpit' || rng() < 0.75) bag.push(key);
       for (const key of bag) { const r = Math.floor(rng() * st.rows), c = Math.floor(rng() * st.cols); if (!grid[r][c]) grid[r][c] = key; else if (key === 'cockpit') grid[r][c] = key; }
       if (!rideUsed(grid, 'cockpit')) grid[1][1] = 'cockpit';
-      const plan = []; for (const key of RIDE_KEYS) for (let n = 0; n < 3; n++) plan.push([rng() * 9, key]);
+      const plan = []; for (const key of [...RIDE_KEYS, 'hop']) for (let n = 0; n < 3; n++) plan.push([rng() * 9, key]);
       const t0 = performance.now(), r = simulateRide(st, grid, plan, { seconds: 25 });
       slow = Math.max(slow, (performance.now() - t0) / r.step);
       if (bad(r)) problems.push(name + '숫자 깨짐: ' + rideRows(grid).join('/'));
@@ -540,6 +640,11 @@ const ridePropArt = key => rideSprite('prop:' + key, 2.6, 1.3, (c, u) => {
     c.strokeStyle = '#c99a33'; c.lineWidth = 4; c.lineCap = 'round';
     c.beginPath(); for (let i = 0; i < 9; i++) { const x = -w + 14 + i * (w * 2 - 28) / 8, y = -h + 16 + (i * 37) % (h * 1.2); c.moveTo(x, y); c.lineTo(x + 9, y + 24); } c.stroke();
     for (const x of [-0.45, 0.45]) { c.fillStyle = '#b5543f'; c.fillRect(x * w - 6, -h + 2, 12, h * 2 - 4); }
+  } else if (key === 'sack') {
+    // 쌀가마
+    roundBox(c, -w, -h, w * 2, h * 2, 26); fillStroke(c, '#e3cf9f', 6);
+    c.strokeStyle = '#a8864a'; c.lineWidth = 6; c.beginPath(); for (const x of [-0.5, 0, 0.5]) { c.moveTo(x * w, -h + 4); c.lineTo(x * w, h - 4); } c.stroke();
+    c.lineWidth = 3; c.beginPath(); for (let y = -h + 16; y < h - 6; y += 15) { c.moveTo(-w + 12, y); c.lineTo(w - 12, y); } c.stroke();
   } else if (key === 'jar') {
     // 옹기 항아리
     c.beginPath(); c.moveTo(-w * 0.55, -h * 0.82); c.bezierCurveTo(-w * 1.25, -h * 0.4, -w * 1.1, h * 0.7, -w * 0.5, h); c.lineTo(w * 0.5, h); c.bezierCurveTo(w * 1.1, h * 0.7, w * 1.25, -h * 0.4, w * 0.55, -h * 0.82); c.closePath(); fillStroke(c, '#8a4b32', 6);
@@ -581,6 +686,10 @@ function rideDecorArt(kind, night) {
 const RIDE_LOOK = {
   hill:   { grass: '#8cc859', dark: '#6aa53f', soil: '#cfa06a', pebble: '#b98853', decor: ['pine', 'bush', 'rock', 'bush'] },
   bamboo: { grass: '#7fba58', dark: '#5b933c', soil: '#b9915f', pebble: '#a07a4b', decor: ['bamboo', 'bamboo', 'rock', 'bush'] },
+  autumn: { grass: '#d9b04e', dark: '#b1853a', soil: '#b98a5e', pebble: '#9a6f47', decor: ['pine', 'bush', 'rock'], photo: 'story', sky: ['#bfe3f2', '#fbe7c4'] },
+  dawn:   { grass: '#9cc46a', dark: '#739a49', soil: '#b48a78', pebble: '#97705f', decor: ['pine', 'rock', 'bush'], photo: 'flight', sky: ['#ffd9c2', '#fff0d8'], tint: ['#ffb9a0', '#ffe2b8'] },
+  sky:    { grass: '#86c778', dark: '#5f9f58', soil: '#c4a27d', pebble: '#a68460', decor: ['bush', 'pine', 'rock'], sky: ['#8fd0f2', '#e9f8f4'] },
+  dusk:   { grass: '#7aa551', dark: '#577d37', soil: '#a27c5b', pebble: '#87633f', decor: ['bamboo', 'bamboo', 'bush'], stalks: true, sky: ['#ffe0a8', '#fff2cf'], tint: ['#ffd9a0', '#fff0c8'] },
   river:  { grass: '#5a8a62', dark: '#3f6650', soil: '#6d5550', pebble: '#5a4543', decor: ['pine', 'rock', 'bush'] },
 };
 
@@ -590,11 +699,18 @@ function rideBackdrop(stage) {
   p.width = Math.round(bw * k); p.height = canvas.height;
   const c = p.getContext('2d', { alpha: false });
   c.scale(k, k);
-  const sky = c.createLinearGradient(0, 0, 0, H), top = { hill: ['#a9dcf5', '#eaf7e4'], bamboo: ['#c9ecd0', '#f1f7d8'], river: ['#f4d9b8', '#e8b48e'] }[stage.back];
+  const sky = c.createLinearGradient(0, 0, 0, H), look = RIDE_LOOK[stage.back], top = look.sky || { hill: ['#a9dcf5', '#eaf7e4'], bamboo: ['#c9ecd0', '#f1f7d8'], river: ['#f4d9b8', '#e8b48e'] }[stage.back];
   sky.addColorStop(0, top[0]); sky.addColorStop(1, top[1]);
   c.fillStyle = sky; c.fillRect(0, 0, bw, H);
-  const img = images['bg:' + (stage.back === 'river' ? 'story' : 'flight')];
-  if (stage.back === 'bamboo') {
+  const photo = look.photo || (stage.back === 'river' ? 'story' : 'flight'), img = images['bg:' + photo];
+  if (stage.back === 'sky') {
+    // 겹겹이 멀어지는 산
+    for (const [y, hgt, color, gap] of [[620, 210, '#b9dfe6', 430], [760, 190, '#9fd0c4', 350], [910, 170, '#86bf9d', 290]]) {
+      c.fillStyle = color; c.beginPath(); c.moveTo(0, H); c.lineTo(0, y);
+      for (let i = 0; i * gap < bw + gap; i++) c.quadraticCurveTo(i * gap + gap / 2, y - hgt * (0.7 + (i * 37 % 10) / 10), (i + 1) * gap, y - (i % 2) * 24);
+      c.lineTo(bw + gap, H); c.fill();
+    }
+  } else if (stage.back === 'bamboo' || look.stalks) {
     // 대숲: 뒤로 갈수록 옅은 대나무
     for (const [gap, w, color, node] of [[74, 20, '#bfe0ac', '#a5cf90'], [128, 34, '#a3cf86', '#86b768']]) for (let i = 0; i * gap < bw; i++) {
       const x = i * gap + (i * 47) % (gap * 0.6), lean = ((i * 29) % 11 - 5) * 5;
@@ -605,9 +721,10 @@ function rideBackdrop(stage) {
   } else if (img) {
     const s = Math.max(bw / img.width, H / img.height) * 1.02;
     c.imageSmoothingQuality = 'high';
-    c.drawImage(img, (bw - img.width * s) / 2, stage.back === 'river' ? H - img.height * s : Math.max(H - img.height * s, -img.height * s * 0.06), img.width * s, img.height * s);
+    c.drawImage(img, (bw - img.width * s) / 2, photo === 'story' ? H - img.height * s : Math.max(H - img.height * s, -img.height * s * 0.06), img.width * s, img.height * s);
     c.fillStyle = stage.night ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.36)'; c.fillRect(0, 0, bw, H);
   } else { c.fillStyle = '#cfe6b4'; c.beginPath(); c.moveTo(0, H); c.lineTo(0, 700); c.quadraticCurveTo(600, 420, 1250, 680); c.quadraticCurveTo(1900, 440, bw, 720); c.lineTo(bw, H); c.fill(); }
+  if (look.tint) { const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, look.tint[0]); g.addColorStop(1, look.tint[1]); c.save(); c.globalCompositeOperation = 'multiply'; c.fillStyle = g; c.fillRect(0, 0, bw, H); c.restore(); }
   if (stage.night) {
     const g = c.createLinearGradient(0, 0, 0, H), T = NIGHT.tint;
     g.addColorStop(0, T[0]); g.addColorStop(0.5, T[1]); g.addColorStop(0.85, T[2]); g.addColorStop(1, T[3]);
@@ -663,6 +780,8 @@ const rideSound = {
     else if (name === 'wood') { T(330, 0.06, 'triangle', 0.24 * v); T(210, 0.09, 'triangle', 0.2 * v, 0.04); }
     else if (name === 'jar') { [1900, 2600, 1500, 2200].forEach((f, i) => T(f, 0.09, 'triangle', 0.12, i * 0.045)); this.burst(0.2, 3800, 0.2, 'highpass'); }
     else if (name === 'crate') { [420, 280, 350, 200].forEach((f, i) => T(f, 0.08, 'triangle', 0.22, i * 0.05)); this.burst(0.18, 1100, 0.3); }
+    else if (name === 'sack') { T(100, 0.16, 'sine', 0.3, 0, 60); this.burst(0.3, 1800, 0.26, 'bandpass', 700); }
+    else if (name === 'hop') { T(300, 0.16, 'sine', 0.26, 0, 760); T(520, 0.1, 'triangle', 0.12, 0.05, 900); }
     else if (name === 'part') { T(640, 0.07, 'triangle', 0.24); T(400, 0.1, 'triangle', 0.22, 0.06); }
     else if (name === 'puff') this.burst(0.3, 900, 0.3, 'lowpass', 260);
     else if (name === 'splash') this.burst(0.5, 1500, 0.4, 'lowpass', 300);
@@ -679,16 +798,16 @@ RIDE_SCREENS.ridePick = {
     const all = rideLoadStars(), row = el('div', 'stage-row ride-row');
     ui.append(el('h2', 'abs stages-title', RIDE_TEXT.pickTitle));
     ui.append(button('story-again', STORY.again, () => { game.storyTold = true; game.storyBack = 'ridePick'; go('story'); }, 'book'));
-    for (const st of RIDE_STAGES) {
-      const open = rideOpen(st.id), card = el('button', 'stage-card ride-card' + (open ? '' : ' locked'));
+    for (const st of [...RIDE_STAGES]) {
+      const open = st.free || rideOpen(st.id), card = el('button', 'stage-card ride-card' + (open ? '' : ' locked') + (st.free ? ' play' : ''));
       card.type = 'button'; card.disabled = !open; card.dataset.stage = st.id;
       const pic = el('canvas', 'ride-map');
       pic.width = 520; pic.height = 300;
       this.map(pic.getContext('2d'), st);
       const stars = el('span', 'sp-stars'), got = all[st.id] || [];
       for (let i = 0; i < 3; i++) stars.append(el('span', 'sp-star' + (got[i] ? ' on' : ''), '★'));
-      const name = el('span', 'ride-name'); name.append(el('span', 'sp-num', String(st.id)), el('span', '', st.name));
-      card.append(pic, name, stars);
+      const name = el('span', 'ride-name'); if (!st.free) name.append(el('span', 'sp-num', String(st.id))); name.append(el('span', '', st.name));
+      card.append(pic, name); if (!st.free) card.append(stars);
       if (!open) { const lock = el('span', 'stage-lock'); lock.append(icon('lock')); card.append(lock); }
       else card.addEventListener('click', () => { sfx.play('tap'); startRide(st.id); });
       row.append(card);
@@ -703,10 +822,13 @@ RIDE_SCREENS.ridePick = {
     const X = x => 10 + (x - x0) / (x1 - x0) * 500, Y = y => 250 - (y - lo) / Math.max(6, hi - lo) * 140;
     c.fillStyle = st.night ? '#4b4f8c' : '#d3eefa'; c.fillRect(0, 0, 520, 300);
     if (st.water) { c.fillStyle = '#4fb8b0'; c.fillRect(X(st.water[0]), Y(st.water[2]), X(st.water[1]) - X(st.water[0]), 300); }
+    for (const w of st.winds || []) { c.strokeStyle = '#ffffff'; c.lineWidth = 9; c.lineCap = 'round'; for (const k of [0.25, 0.75]) { const x = X(w[0] + (w[1] - w[0]) * k); c.beginPath(); c.moveTo(x, 235); c.lineTo(x, 95); c.moveTo(x - 16, 118); c.lineTo(x, 95); c.lineTo(x + 16, 118); c.stroke(); } }
+    for (const b of st.bridges || []) { c.strokeStyle = C.ink; c.lineWidth = 15; c.setLineDash([20, 5]); c.beginPath(); c.moveTo(X(b[0]), Y(b[2])); c.lineTo(X(b[1]), Y(b[2])); c.stroke(); c.strokeStyle = '#c99560'; c.lineWidth = 8; c.stroke(); c.setLineDash([]); }
     c.beginPath(); c.moveTo(0, 300); c.lineTo(0, Y(st.ground[1][1]));
     for (const [x, y] of st.ground.slice(1, -1)) c.lineTo(X(x), Math.min(296, Y(y)));
     c.lineTo(520, Y(st.ground[st.ground.length - 2][1])); c.lineTo(520, 300); c.closePath(); fillStroke(c, L.grass, 6);
     c.save(); c.translate(X(st.slot.x + 2), Y(rideHeight(st, st.slot.x + 2)) - 40); for (const [k, x, y] of [['frame', -22, 0], ['frame', 22, 0], ['cockpit', 0, -40], ['wheel', -22, 26], ['wheel', 22, 26]]) { c.save(); c.translate(x, y); drawPart(c, k, 44); c.restore(); } c.restore();
+    if (st.free) { star5(c, 440, 60, 34, '#f0b400'); star5(c, 370, 90, 24, C.orange); return; }
     const gx = X(st.goal), gy = Y(rideHeight(st, st.goal)); c.fillStyle = C.ink; c.fillRect(gx - 3, gy - 78, 6, 78); c.beginPath(); c.moveTo(gx + 3, gy - 78); c.lineTo(gx + 50, gy - 60); c.lineTo(gx + 3, gy - 42); c.closePath(); fillStroke(c, C.orange, 5);
     // 새로 나오는 부품
     st.fresh.forEach((k, i) => { c.save(); c.translate(460 - i * 90, 56); circle(c, 0, 0, 44); fillStroke(c, C.paper, 5); drawPart(c, k, 66, { spin: 0.5 }); c.restore(); });
@@ -724,7 +846,7 @@ function startRide(id) {
 RIDE_SCREENS.ride = {
   animated: true,
   enter() {
-    this.stage = RIDE_STAGES[game.rideStage - 1];
+    this.stage = game.rideStage ? RIDE_STAGES[game.rideStage - 1] : RIDE_STAGES[0];
     this.grid = (game.rideGrids[this.stage.id] || rideGrid(this.stage.start)).map(r => r.slice());
     this.G = rideGround(this.stage.ground);
     this.look = RIDE_LOOK[this.stage.back];
@@ -737,7 +859,7 @@ RIDE_SCREENS.ride = {
     this.bits = []; this.pops = [];
     this.cam = { x: this.stage.goal, y: this.G.heightAt(this.stage.goal) + 3, z: 60, cy: 600 };
     this.result = null;
-    if (game.rideSeen.has(this.stage.id)) { this.build(); this.snap(); }
+    if (this.stage.free || game.rideSeen.has(this.stage.id)) { this.build(); this.snap(); if (this.stage.free) this.say(this.stage.say); }
     else {
       game.rideSeen.add(this.stage.id);
       this.phase = 'look'; this.lookAt = performance.now();
@@ -751,7 +873,8 @@ RIDE_SCREENS.ride = {
     for (const key of Object.keys(st.parts)) ridePartArt(key);
     if (st.parts.wing) { rideWingFolded(); rideWingOpen(); }
     rideAyoTop(); rideAyoAll(); rideSound.noise();
-    for (const [key] of st.props || []) ridePropArt(key);
+    for (const [key] of ridePropList(st)) ridePropArt(key);
+    ridePropArt('plank');
     for (const kind of this.look.decor) rideDecorArt(kind, st.night);
     if (st.baks) for (const open of [0, 1]) drawBak(spare, 62, open, BAK.cheers[0]);
     if (st.lanterns) for (let i = 0; i < 6; i++) lanternImage(i % 3, i > 2);
@@ -760,7 +883,7 @@ RIDE_SCREENS.ride = {
     const st = this.stage, G = this.G, kinds = this.look.decor;
     this.decor = [];
     for (let x = st.ground[1][0] + 1, i = 0; x < st.ground[st.ground.length - 2][0]; x += 2.1 + (i * 37 % 10) * 0.23, i++) {
-      if (Math.abs(x - st.goal) < 3.2 || (x > st.slot.x - 1 && x < st.slot.x + st.cols + 1)) continue;
+      if ((!st.free && Math.abs(x - st.goal) < 3.2) || (st.bridges || []).some(b => x > b[0] - 0.5 && x < b[1] + 0.5) || (x > st.slot.x - 1 && x < st.slot.x + st.cols + 1)) continue;
       const a = G.heightAt(x - 0.6), b = G.heightAt(x + 0.6);
       if (Math.abs(a - b) > 0.8 || a < (st.water ? st.water[2] + 0.5 : 0.5)) continue;
       this.decor.push({ kind: kinds[(i * 7) % kinds.length], x, y: Math.min(a, b), s: 0.8 + (i * 13 % 7) * 0.07 });
@@ -789,7 +912,7 @@ RIDE_SCREENS.ride = {
     this.phase = 'build'; this.ride = null; this.result = null; this.bits = []; this.pops = []; this.buttons = null;
     rideSound.rolling(0);
     this.box.replaceChildren();
-    const tray = this.tray = el('div', 'part-tray ride-tray');
+    const tray = this.tray = el('div', 'part-tray ride-tray' + (Object.keys(st.parts).length > 6 ? ' many' : ''));
     for (const key of PART_ORDER) {
       if (st.parts[key] === undefined) continue;
       const item = el('div', 'tray-item' + (st.fresh.includes(key) && !rideUsed(this.grid, key) ? ' talking' : '')), pic = el('canvas');
@@ -872,7 +995,7 @@ RIDE_SCREENS.ride = {
   endDrag() { this.drag = null; this.over = null; if (this.ghost) { this.ghost.remove(); this.ghost = null; } },
   onKey(e) {
     if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); if (e.repeat) return; if (this.phase === 'look') this.endLook(); else if (this.phase === 'build') this.start(); return; }
-    if (this.phase === 'run' && this.buttons) { if (/^[1-3]$/.test(e.key) && !e.repeat) { const k = [...this.buttons.keys()][e.key - 1]; if (k) this.press(k); } if (e.key === 'r' || e.key === 'R' || e.key === 'ㄱ') this.again(); }
+    if (this.phase === 'run' && this.buttons) { if (/^[1-4]$/.test(e.key) && !e.repeat) { const k = [...this.buttons.keys()][e.key - 1]; if (k) this.press(k); } if (e.key === 'r' || e.key === 'R' || e.key === 'ㄱ') this.again(); }
   },
 
   // ----- 출발과 조종 -----
@@ -882,26 +1005,43 @@ RIDE_SCREENS.ride = {
     this.say([]);
     this.ride = createRide(this.stage, this.grid);
     this.bakAt = new Map(); this.litAt = []; this.strawed = false;
+    this.slowUntil = 0; this.slowAt = -9999;
     this.phase = 'run'; this.acc = 0; this.runFrom = performance.now(); this.selected = null; this.shownWon = false; this.ayoLag = { x: 0, y: 0, vx: 0, vy: 0 };
     sfx.play('launch');
     this.box.replaceChildren(button('rebuild-btn ride-again', RIDE_TEXT.rebuild, () => this.again(), 'retry'));
     this.againBtn = this.box.firstChild;
     const row = el('div', 'ride-btns');
     this.buttons = new Map();
-    for (const key of RIDE_KEYS) {
-      if (!rideParts(this.ride, key).length) continue;
-      const b = el('button', 'ride-btn'), pic = el('canvas'); b.type = 'button';
-      pic.width = pic.height = 140;
-      const c = pic.getContext('2d'); c.translate(70, 70); drawPart(c, key, 118, { spin: 0.4 });
-      b.append(pic, el('span', '', RIDE_TEXT.buttons[key]));
-      b.addEventListener('pointerdown', e => { e.preventDefault(); this.press(key); });
-      row.append(b); this.buttons.set(key, b);
-    }
+    this.btnRow = row;
+    if (rideCanHop(this.ride)) this.addButton('hop');
+    for (const key of RIDE_KEYS) if (rideParts(this.ride, key).length) this.addButton(key);
     this.box.append(row);
+  },
+  addButton(key) {
+    const b = el('button', 'ride-btn'), pic = el('canvas'); b.type = 'button';
+    pic.width = pic.height = 200;
+    b.append(pic, el('span', '', RIDE_TEXT.buttons[key]));
+    b.addEventListener('pointerdown', e => { e.preventDefault(); this.press(key); });
+    this.btnRow.append(b); this.buttons.set(key, b);
+    b.pic = pic.getContext('2d'); b.look = ''; this.paintButton(b, key, false, 1);
+  },
+  paintButton(b, key, on, left) {
+    const step = Math.ceil(left * 30), look = on + '/' + step;
+    if (b.look === look) return;
+    b.look = look;
+    const c = b.pic;
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 200, 200); c.translate(100, 100);
+    circle(c, 0, 0, 95); fillStroke(c, '#d9d3c4', 6);
+    if (step > 0) { c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, 91, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * step / 30); c.closePath(); c.fillStyle = on ? '#f28c38' : '#8cc859'; c.fill(); }
+    circle(c, 0, 0, 73); c.fillStyle = on ? '#ffc983' : C.paper; c.fill();
+    c.translate(0, -16);
+    if (key === 'hop') { drawAyo(c, 0, 4, 92); c.strokeStyle = C.orangeDark; c.lineWidth = 8; c.lineCap = 'round'; for (const x of [-50, 50]) { c.beginPath(); c.moveTo(x, 26); c.lineTo(x, -14); c.moveTo(x - 10, -3); c.lineTo(x, -14); c.lineTo(x + 10, -3); c.stroke(); } }
+    else drawPart(c, key, 92, { spin: 0.4 });
   },
   press(key) {
     if (this.phase !== 'run' || this.result) return;
     if (!rideToggle(this.ride, key)) { sfx.play('empty'); return; }
+    if (key === 'hop') return; // 소리는 뛸 때 난다
     if (this.ride.on[key]) rideSound.play(key === 'wing' ? 'flap' : key === 'rotor' ? 'spin' : 'puff', 8);
     else rideSound.play('flap', 5);
   },
@@ -962,12 +1102,17 @@ Object.assign(RIDE_SCREENS.ride, {
     const A = rideAyo(this.ride), b = rideAyoBody(this.ride), sp = Math.hypot(b.vx, b.vy), f = clamp(sp / K.fastAt, 0, 1);
     // 높이 날수록 아래쪽(강, 내릴 곳)이 더 보이게
     const w = st.water, over = w && A.x > w[0] && A.x < w[1], floor = over ? w[2] : this.G.heightAt(A.x), up = clamp((A.y - floor - 3) / 9, 0, 1);
-    return { x: A.x + clamp(b.vx * K.ahead, -4, 5) + 1.4, y: A.y + clamp(b.vy * 0.16, -2.2, 1), z: (K.slow + (K.fast - K.slow) * f) * (1 - (over ? 0.24 : 0.1) * up), cy: 560 - (over ? 230 : 160) * up };
+    return { x: A.x + clamp(b.vx * K.ahead, -4, 5) + 1.4, y: A.y + clamp(b.vy * 0.16, -2.2, 1), z: (K.slow + (K.fast - K.slow) * f) * (1 - 0.1 * up), cy: 560 - 160 * up, ...(over && st.lanterns && !this.ride.won ? this.riverView(A, b, w) : null) };
+  },
+  // 물이 화면 아래쪽에 오도록: 유등이 켜지는 것이 보이게
+  riverView(A, b, w) {
+    const deep = Math.max(3.5, A.y - w[2]), z = clamp(640 / deep, 50, 88), cy = clamp(960 - deep * z, 250, 560);
+    return { x: A.x + 0.6, y: A.y, z, cy };
   },
   snap() { Object.assign(this.cam, this.target(performance.now())); },
   moveCam(now, dt) {
     const t = this.target(now), c = this.cam, quick = this.phase === 'build' ? 9 : this.phase === 'look' ? 6 : 5;
-    const k = 1 - Math.exp(-quick * dt), kz = 1 - Math.exp(-(this.phase === 'run' ? 1.8 : quick) * dt);
+    const k = 1 - Math.exp(-quick * dt), kz = 1 - Math.exp(-(this.phase === 'run' ? 2.6 : quick) * dt);
     c.x += (t.x - c.x) * k; c.y += (t.y - c.y) * (1 - Math.exp(-(quick * 0.8) * dt)); c.z += (t.z - c.z) * kz; c.cy += (t.cy - c.cy) * k;
     const G = this.G, half = W / 2 / c.z;
     c.x = clamp(c.x, G.x0 + half, G.x1 - half);
@@ -989,6 +1134,7 @@ Object.assign(RIDE_SCREENS.ride, {
     ctx.translate(sx, sy);
     this.drawBackThings(now);
     this.drawGroundShape();
+    this.drawWinds(now);
     this.drawTargets(now);
     if (this.phase === 'run') { this.drawProps(this.ride.bodies); this.drawCraft(now); }
     else this.drawStageProps();
@@ -1005,19 +1151,24 @@ Object.assign(RIDE_SCREENS.ride, {
   // 계산을 앞으로 돌리고, 일어난 일에 소리와 조각을 붙인다
   advance(now, dt) {
     const R = this.ride;
-    this.acc += dt;
+    // 크게 부서지면 잠깐 느려진다(계산 간격은 그대로라 결과는 같다)
+    const slow = now < (this.slowUntil || 0) ? RIDE_CAM.slowTo : 1;
+    this.acc += dt * slow;
     while (this.acc >= RIDE_DT) { stepRide(R); this.acc -= RIDE_DT; }
     for (const e of R.events) this.happen(e, now);
     R.events.length = 0;
     const b = rideAyoBody(R), rolling = R.parts.some(p => p.key === 'wheel' && p.rolled === R.step - 1 && p.body === b);
     rideSound.rolling(rolling && !this.result ? Math.hypot(b.vx, b.vy) : 0);
     // 풀무·날개 버튼 상태
+    if (rideCanHop(R) && !this.result && !this.buttons.has('hop')) this.addButton('hop'); // 아요가 혼자 남으면 폴짝 뛸 수 있다
     for (const [key, el0] of this.buttons || []) {
+      if (key === 'hop') { const k = clamp((R.t - R.hopAt) / RIDE.hopWait, 0, 1); this.paintButton(el0, key, false, k); el0.classList.toggle('hint', !!R.ayo && !R.won && !R.stuck); continue; }
       const has = rideParts(R, key).length > 0, g = R.gauge[key];
       el0.classList.toggle('on', R.on[key]);
       el0.classList.toggle('gone', !has || g === 0);
-      if (g !== undefined) el0.style.setProperty('--g', Math.round(g / RIDE_PARTS[key].gauge * 100) + '%');
+      this.paintButton(el0, key, !!R.on[key], g !== undefined ? g / rideGauge(this.stage, key) : 1);
     }
+    if (this.pulsed && !R.stuck) { this.pulsed = false; this.againBtn.classList.remove('pulse'); } // 멈췄다가 다시 움직이면
     // 아요는 조종석 안에서 흔들린다
     const L = this.ayoLag;
     if (!R.ayo) { const ax = dt ? (b.vx - (L.pvx || 0)) : 0, ay = dt ? (b.vy - (L.pvy || 0)) : 0; L.pvx = b.vx; L.pvy = b.vy; L.vx += -ax * 0.35 - L.x * 170 * dt - L.vx * 9 * dt; L.vy += -ay * 0.35 - L.y * 170 * dt - L.vy * 9 * dt; L.x = clamp(L.x + L.vx * dt, -0.14, 0.14); L.y = clamp(L.y + L.vy * dt, -0.12, 0.16); }
@@ -1034,7 +1185,11 @@ Object.assign(RIDE_SCREENS.ride, {
       }
       if (e.key === 'straw' && !this.strawed) { this.strawed = true; this.pop(e.x, e.y + 1.6, T.straw, now); }
     } else if (e.type === 'smash') { rideSound.play(e.key, 8); this.puff(e.x, e.y, e.key, 7); this.shake = Math.max(this.shake, 6); this.pop(e.x, e.y + 1, T[e.key], now); }
-    else if (e.type === 'part') { rideSound.play('part', 8); this.puff(e.x, e.y, 'dust', 4); this.shake = Math.max(this.shake, 11); this.pop(e.x, e.y + 0.8, T.part, now); }
+    else if (e.type === 'part') { rideSound.play('part', 8); this.puff(e.x, e.y, 'dust', 4); this.shake = Math.max(this.shake, 11); this.pop(e.x, e.y + 0.8, T.part, now); if (now - this.slowAt > 2500 && !this.ride.won) { this.slowAt = now; this.slowUntil = now + RIDE_CAM.slowFor * 1000; } }
+    else if (e.type === 'hop') { rideSound.play('hop', 7); this.puff(e.x, e.y, 'dust', 4); }
+    else if (e.type === 'crack') { if (now - (this.crackAt || 0) > 90) { this.crackAt = now; rideSound.play('wood', 6); } }
+    else if (e.type === 'fall') { if (now - (this.fallAt || 0) > 120) { this.fallAt = now; rideSound.play('crate', 6); } this.puff(e.x, e.y, 'dust', 2); }
+    else if (e.type === 'roll') { rideSound.play('thud', 6); this.pop(e.x, e.y + 1, T.roll, now); }
     else if (e.type === 'out') { sfx.play('laugh'); this.pop(e.x, e.y + 1.2, T.out, now); }
     else if (e.type === 'puff') { rideSound.play('puff', 6); for (let i = 0; i < 3; i++) this.bits.push({ x: e.x - Math.cos(e.v) * 0.5, y: e.y - Math.sin(e.v) * 0.5 + (i - 1) * 0.12, vx: -Math.cos(e.v) * (4 + i * 1.5), vy: -Math.sin(e.v) * 4 + (i - 1) * 0.8, g: 0, t: 0, life: 0.45, size: 0.16 + i * 0.04, grow: 0.6, color: '#ffffff', round: true }); }
     else if (e.type === 'box') { sfx.play('good'); this.boxAt = now; this.pop(e.x, e.y + 1, T.box, now); }
@@ -1042,12 +1197,13 @@ Object.assign(RIDE_SCREENS.ride, {
     else if (e.type === 'lantern') { sfx.play('lantern'); this.litAt[e.v - 1] = now; }
     else if (e.type === 'splash') { rideSound.play('splash', 8); this.puff(e.x, e.y, 'water', 8); }
     else if (e.type === 'won') { sfx.play('win'); this.pop(e.x, e.y + 1.8, RIDE_TEXT.arrived, now); this.puff(e.x, e.y + 1, 'party', 12); if (this.bubble) this.say([]); this.againBtn.classList.remove('pulse'); }
+    else if (e.type === 'stuck' && this.stage.free) { this.laughAt = now; this.pulsed = true; this.againBtn.classList.add('pulse'); }
     else if (e.type === 'stuck') { sfx.play('laugh'); this.laughAt = now; this.againBtn.classList.add('pulse'); this.say([e.v ? RIDE_TEXT.wet + ' ' + this.stage.tip : this.stage.tip], true); }
   },
   pop(x, y, text, at) { this.pops = this.pops.filter(q => q.text !== text); this.pops.push({ x, y, text, at }); if (this.pops.length > 4) this.pops.shift(); },
   // 작은 조각: 먼지, 짚, 옹기 조각, 물방울(개수를 적게)
   puff(x, y, kind, n) {
-    const colors = { dust: ['#e6d3a9', '#d9c08c'], straw: ['#efc75e', '#d9a93c'], jar: ['#8a4b32', '#a4603f'], crate: ['#c99560', '#8a5f38'], water: ['#bfeeea', '#ffffff'], party: BAK_COLORS }[kind];
+    const colors = { dust: ['#e6d3a9', '#d9c08c'], sack: ['#fff6dc', '#e3cf9f'], straw: ['#efc75e', '#d9a93c'], jar: ['#8a4b32', '#a4603f'], crate: ['#c99560', '#8a5f38'], water: ['#bfeeea', '#ffffff'], party: BAK_COLORS }[kind];
     for (let i = 0; i < n && this.bits.length < 60; i++) {
       const a = Math.PI * (0.12 + 0.76 * ((i * 5 + 2) % 9) / 9), v = (kind === 'dust' ? 1.6 : 4) + (i % 3) * 1.1;
       this.bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: kind === 'dust' ? 2 : 11, t: 0, life: kind === 'dust' ? 0.5 : 0.9, size: kind === 'dust' ? 0.13 : 0.12 + (i % 3) * 0.05, grow: kind === 'dust' ? 0.35 : 0, color: colors[i % colors.length], round: kind === 'dust' || kind === 'water', a: i, w: i % 2 ? 9 : -9 });
@@ -1085,6 +1241,8 @@ Object.assign(RIDE_SCREENS.ride, {
   // 뒤쪽: 나무·대나무, 도착 자리
   drawBackThings(now) {
     for (const d of this.decor) { const img = rideDecorArt(d.kind, this.stage.night); this.stamp(img, d.x, d.y + (img.height / RIDE_UNIT / 2 - 0.12) * d.s, d.s); }
+    this.drawBridgePosts();
+    if (this.stage.free) return;
     const st = this.stage, gx = st.goal, gy = this.G.heightAt(gx), z = this.cam.z, X = this.X(gx + 1.5), Y = this.Y(gy);
     if (X < -500 || X > W + 500) return;
     ctx.lineCap = 'round'; ctx.strokeStyle = C.ink; ctx.lineWidth = z * 0.2; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X, Y - z * 4.6); ctx.stroke();
@@ -1120,7 +1278,7 @@ Object.assign(RIDE_SCREENS.ride, {
     ctx.strokeStyle = L.dark; ctx.lineWidth = Math.max(3, z * 0.05); ctx.stroke();
     // 도착 돗자리
     const s = this.stage, gx = s.goal, y = this.Y(this.G.heightAt(gx)), X = this.X(gx - 1.6), w = z * 5.6;
-    if (X < W + 50 && X + w > -50) for (let i = 0; i < 8; i++) { ctx.fillStyle = i % 2 ? '#fff4d6' : '#e0584a'; ctx.fillRect(X + i * w / 8, y - z * 0.1, w / 8 + 1, z * 0.16); }
+    if (!s.free && X < W + 50 && X + w > -50) for (let i = 0; i < 8; i++) { ctx.fillStyle = i % 2 ? '#fff4d6' : '#e0584a'; ctx.fillRect(X + i * w / 8, y - z * 0.1, w / 8 + 1, z * 0.16); }
   },
   groundLine(i0, x1) { const g = this.G.points; ctx.beginPath(); for (let i = i0; i < g.length; i++) { const X = this.X(g[i][0]), Y = this.Y(g[i][1]); if (i === i0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y); if (g[i][0] > x1) break; } },
   // 별 상자·박·유등
@@ -1152,8 +1310,33 @@ Object.assign(RIDE_SCREENS.ride, {
       if (X > -200 && X < W + 200) ctx.drawImage(img, X - img.width * k / 2, Y - img.height * k / 2, img.width * k, img.height * k);
     });
   },
+  // 다리 기둥(뒤쪽)
+  drawBridgePosts() {
+    const z = this.cam.z;
+    for (const [x0, x1, y] of this.stage.bridges || []) for (let x = x0 + 0.4; x < x1; x += 4.4) {
+      const X = this.X(x), Y = this.Y(y - 0.25); if (X < -60 || X > W + 60) continue;
+      ctx.fillStyle = C.ink; ctx.fillRect(X - z * 0.17, Y, z * 0.34, H); ctx.fillStyle = '#9a6f47'; ctx.fillRect(X - z * 0.12, Y, z * 0.24, H);
+    }
+  },
+  // 바람 기둥: 위로 흐르는 흰 줄과 나뭇잎
+  drawWinds(now) {
+    const z = this.cam.z;
+    ctx.lineCap = 'round';
+    for (const [x0, x1, y0, y1, up] of this.stage.winds || []) {
+      if (this.X(x1) < 0 || this.X(x0) > W) continue;
+      const low = Math.max(y0, this.G.heightAt((x0 + x1) / 2)), tall = y1 - low, n = 9;
+      for (let i = 0; i < n; i++) {
+        const k = ((now / 1000 * up * 0.75 / tall) + (i * 0.37)) % 1, x = x0 + 0.6 + (x1 - x0 - 1.2) * ((i * 5) % n) / (n - 1), y = low + tall * k, X = this.X(x + Math.sin(k * 7 + i) * 0.35), Y = this.Y(y);
+        ctx.globalAlpha = Math.min(1, k * 5, (1 - k) * 4) * 0.8;
+        if (i % 3 === 2) { ctx.save(); ctx.translate(X, Y); ctx.rotate(now / 300 + i); ctx.beginPath(); ctx.ellipse(0, 0, z * 0.2, z * 0.09, 0, 0, Math.PI * 2); fillStroke(ctx, '#8cc859', 3); ctx.restore(); continue; }
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = z * 0.1; ctx.beginPath(); ctx.moveTo(X, Y + z * 1.5); ctx.quadraticCurveTo(X + z * 0.2, Y + z * 0.7, X, Y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(X - z * 0.2, Y + z * 0.25); ctx.lineTo(X, Y); ctx.lineTo(X + z * 0.2, Y + z * 0.25); ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1; ctx.lineCap = 'butt';
+  },
   drawProps(bodies) { for (const b of bodies) if (b.kind === 'prop') this.stamp(ridePropArt(b.key), b.x, b.y, 1, b.a); },
-  drawStageProps() { for (const [key, x, y] of this.stage.props || []) this.stamp(ridePropArt(key), x, y, 1, 0); },
+  drawStageProps() { for (const [key, x, y, , a] of ridePropList(this.stage)) this.stamp(ridePropArt(key), x, y, 1, a || 0); },
 
   // 출발 자리의 조립 칸
   drawSlot(now) {
@@ -1219,7 +1402,7 @@ Object.assign(RIDE_SCREENS.ride, {
   // 위쪽 가운데: 시간(별 하나의 조건)
   drawHud() {
     const R = this.ride, st = this.stage, t = R.won ? R.wonAt : R.t, over = t > st.time;
-    if (this.bubble || this.result) return;
+    if (this.bubble || this.result || st.free) return;
     roundBox(ctx, 790, 24, 340, 92, 30); fillStroke(ctx, C.paper, 5);
     star5(ctx, 846, 70, 30, over ? '#d9d3c4' : '#f0b400');
     roundBox(ctx, 892, 52, 210, 36, 14); fillStroke(ctx, '#e9e2cf', 4);
